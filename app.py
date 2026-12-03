@@ -65,7 +65,8 @@ def match_party(name):
     return low[m[0]] if m else name
 
 # ---------- voice + AI ----------
-GEM_MODEL = S.get("GEMINI_MODEL", "gemini-2.5-flash")
+# Model band ho jaaye (404) to agle model par apne aap chala jaata hai
+GEM_MODELS = [m for m in [S.get("GEMINI_MODEL"), "gemini-3.5-flash-lite", "gemini-flash-latest"] if m]
 
 @st.cache_resource
 def _gem():
@@ -73,10 +74,22 @@ def _gem():
     from google import genai
     return genai.Client(api_key=S["GEMINI_API_KEY"])
 
+def _gen(**kw):
+    last = None
+    for m in GEM_MODELS:
+        try:
+            return _gem().models.generate_content(model=m, **kw)
+        except Exception as e:
+            last = e
+            if "404" in str(e) or "NOT_FOUND" in str(e):
+                continue
+            raise
+    raise last
+
 def transcribe(audio_bytes, mime="audio/wav", name="voice.wav"):
     if S.get("GEMINI_API_KEY"):
         from google.genai import types
-        r = _gem().models.generate_content(model=GEM_MODEL, contents=[
+        r = _gen(contents=[
             "Transcribe this Hindi/Hinglish/Marathi transport LR dictation exactly. "
             "Write names in English letters, numbers as digits. Return only the text.",
             types.Part.from_bytes(data=audio_bytes, mime_type=mime)])
@@ -99,7 +112,7 @@ If only one weight is said, put it in weight and leave cweight empty. Write name
 def extract(text):
     if S.get("GEMINI_API_KEY"):
         from google.genai import types
-        r = _gem().models.generate_content(model=GEM_MODEL, contents=PROMPT + text,
+        r = _gen(contents=PROMPT + text,
             config=types.GenerateContentConfig(response_mime_type="application/json"))
         raw = r.text
     else:
