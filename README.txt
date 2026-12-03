@@ -16,7 +16,7 @@ PHONE SE CHALANE KE LIYE (same WiFi)
 - Windows Firewall puchhe to "Allow" karein.
 
 KYA KAM KARTA HAI
-- Mic/type -> AI se fields -> edit -> Save LR -> PDF -> saved list (CSV).
+- Mic/type -> AI se fields -> edit -> Save LR -> pink LR PDF (original format) -> saved list (CSV).
 - Data lr.db file mein laptop par save hota hai. Backup ke liye is file ko copy karein.
 
 INTERNET KAB CHAHIYE
@@ -26,3 +26,12 @@ INTERNET KAB CHAHIYE
 STREAMLIT CLOUD PAR LE JANE KE LIYE
 - app.py, requirements.txt GitHub par daalein, secrets Streamlit Cloud ke Settings > Secrets mein paste karein.
 - Online par SQLite permanent nahi rehta, database Supabase/Postgres par shift karna hoga.
+
+LR KE UPAR KI DETAILS / LOGO
+- .streamlit\secrets.toml mein COMPANY_NAME, GSTIN, MOBILES, EMAIL, JURISDICTION badlein - ye PDF mein chhapti hain.
+- Hanuman ji wala logo lagane ke liye logo.png naam ki file app.py ke saath wale folder mein rakhein.
+- PDF ka size A4 landscape se thoda lamba hai; print karte waqt "Fit to page" chunein.
+
+UPDATE KAISE KAREIN
+- Purane folder mein sirf app.py aur .streamlit\config.toml badlein.
+- lr.db (saved LR + company details), .streamlit\secrets.toml aur logo.png ko mat chhedein.
