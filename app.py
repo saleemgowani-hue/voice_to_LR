@@ -67,7 +67,9 @@ def match_party(name):
 # ---------- voice + AI ----------
 GEM_MODEL = S.get("GEMINI_MODEL", "gemini-2.5-flash")
 
+@st.cache_resource
 def _gem():
+    # client ko cache mein sambhal ke rakhte hain, warna request ke beech band ho jaata hai
     from google import genai
     return genai.Client(api_key=S["GEMINI_API_KEY"])
 
