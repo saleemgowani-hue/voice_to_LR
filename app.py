@@ -712,7 +712,8 @@ MIME = {"wav": "audio/wav", "mp3": "audio/mp3", "m4a": "audio/aac", "aac": "audi
 def do_fill():
     ss = st.session_state
     text = ss.get("spoken", "").strip()
-    up, mic = ss.get("upl"), ss.get("mic")
+    g = ss.get("audio_gen", 0)
+    up, mic = ss.get(f"upl_{g}"), ss.get(f"mic_{g}")
     src = up or mic
     try:
         if not (S.get("GEMINI_API_KEY") or S.get("ANTHROPIC_API_KEY")):
@@ -812,6 +813,11 @@ def reset_form():
     st.session_state["f_ftype"] = "TBB"
     st.session_state["spoken"] = ""
     st.session_state["last_audio"] = None
+    # mic recording aur upload ki hui file bhi hatao: naya key = naya khaali widget
+    _g = st.session_state.get("audio_gen", 0)
+    for _k in (f"mic_{_g}", f"upl_{_g}"):
+        st.session_state.pop(_k, None)
+    st.session_state["audio_gen"] = _g + 1
 
 # ---------- QR viewer: QR scan karne par LR khulta hai ----------
 if "lr" in st.query_params:
@@ -950,9 +956,10 @@ if page == "🔐 Password":
 if page == "Naya LR":
     if st.session_state.get("edit_lr"):
         st.info(f"✏️ Edit mode: LR {st.session_state['edit_lr']} - badlav karke PDF download karein, LR apne aap update ho jaayega.")
-    st.audio_input("🎤 Mic dabake bolein, phir rok dein", key="mic")
+    _g = st.session_state.get("audio_gen", 0)
+    st.audio_input("🎤 Mic dabake bolein, phir rok dein", key=f"mic_{_g}")
     st.file_uploader("📁 Ya voice file upload karein (WhatsApp voice note, mp3, m4a, wav, ogg, opus)",
-                     type=["wav", "mp3", "m4a", "aac", "ogg", "opus", "oga", "flac"], key="upl")
+                     type=["wav", "mp3", "m4a", "aac", "ogg", "opus", "oga", "flac"], key=f"upl_{_g}")
     st.text_area("Ya yahan type karein / bola hua text edit karein", key="spoken", height=80)
     st.button("🤖 Form bharein", type="primary", use_container_width=True, on_click=do_fill)
     if "msg" in st.session_state:
