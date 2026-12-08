@@ -16,6 +16,7 @@ COMPANY = S.get("COMPANY_NAME", "Your Transport Company")
 ADDRESS = S.get("COMPANY_ADDRESS", "")
 PREFIX = S.get("LR_PREFIX", "LR")
 import os
+PW_ROW = "__APP_PASSWORD__"   # Supabase mein password ka hash isi naam ki row mein (LR list mein nahi dikhti)
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lr.db")
 
 # ---------- database ----------
@@ -61,7 +62,7 @@ def _chk(r):
         raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
 
 def lr_pack(d):
-    o = {k: d.get(k, "") for k in KEYS + ["date", "ftype", "wunit", "cunit"]}
+    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit"]}
     o["sign"] = bool(d.get("sign", True)); o["items"] = d.get("items") or []
     return o
 
@@ -87,14 +88,26 @@ def lr_all():
         import requests
         r = requests.get(sb[0] + "/rest/v1/lr_store?select=lr_no,data,updated&order=updated.desc&limit=2000", headers=sb[1], timeout=20)
         _chk(r)
-        return [_from_row({"data": x["data"], "updated": x.get("updated")}) for x in r.json()]
+        return [_from_row({"data": x["data"], "updated": x.get("updated")}) for x in r.json() if x.get("lr_no") != PW_ROW]
     with db() as c:
         c.row_factory = sqlite3.Row
         rows = [dict(x) for x in c.execute("select * from lr order by coalesce(updated, created) desc, id desc")]
     return [_from_row(x) for x in rows]
 
+def _norm_no(no):
+    return str(no or "").strip().upper()
+
 def lr_exists(no):
-    return any(x["lr_no"] == no for x in lr_all())
+    n = _norm_no(no)
+    return bool(n) and any(_norm_no(x["lr_no"]) == n for x in lr_all())
+
+@st.cache_data(ttl=60, show_spinner=False)
+def lr_numbers():
+    """Live duplicate warning ke liye saved LR numbers (1 min cache, save par turant refresh)."""
+    try:
+        return {_norm_no(x["lr_no"]) for x in lr_all()}
+    except Exception:
+        return set()
 
 def lr_save(d):
     """Naya LR jodta hai ya wahi LR number ho to usi ko update karta hai."""
@@ -110,6 +123,7 @@ def lr_save(d):
         r = requests.post(sb[0] + "/rest/v1/lr_store?on_conflict=lr_no", headers=h, timeout=20,
                           json={"lr_no": d["lr_no"], "data": data, "updated": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"})
         _chk(r)
+        lr_numbers.clear()
         return
     cols = ["lr_no", "date", "consignor", "consignee", "frm", "to_", "truck", "packages", "packing", "descr",
             "weight", "cweight", "ftype", "freight", "advance", "value", "invoice"]
@@ -121,6 +135,7 @@ def lr_save(d):
             c.execute("update lr set " + ",".join(f"{x}=?" for x in cols + ["items", "data", "updated"]) + " where id=?", vals + [row[0]])
         else:
             c.execute(f"insert into lr({','.join(cols)},items,data,updated,created) values({','.join('?' * (len(cols) + 4))})", vals + [now])
+    lr_numbers.clear()
 
 def next_lr_no():
     pre = cfg("LR_PREFIX", "LR")
@@ -181,7 +196,7 @@ Return ONLY a JSON object with these keys; use "" if not said, never guess:
 lr_no, date (YYYY-MM-DD or ""), consignor, consignee, frm, to, truck (uppercase, no spaces, e.g. MH31AB1234),
 items (LIST, one entry per different goods/item mentioned; each entry is an object with: packages (number), packing (e.g. wooden box, bori, drum), descr (goods name); example: "2 wooden box copper rod aur 5 bori chawal" gives two entries), weight (actual weight, number exactly as said, do NOT convert), wunit (unit of actual weight: "KG", "MT" (ton/tonne/metric ton) or "Fixed" if the weight is said to be fixed; "" if not said), cweight (charged weight, number exactly as said), cunit (unit of charged weight: "KG", "MT" or "Fixed"; "" if not said),
 ftype (one of TBB, To Pay, Paid, or ""), freight (rupees number), advance (rupees number), value (declared value of goods as said, text, e.g. "As per challan" or an amount), invoice (INVOICE NUMBER(S) / bill number as text, exactly as said, e.g. INV-2456; several invoices separated by comma).
-If only one weight is said, put it in weight and leave cweight empty. If a weight has no unit said, leave its unit "". Write names in English letters. Text: """
+Charged weight is not needed: put the weight in weight and leave cweight empty. If a weight has no unit said, leave its unit "". Write names in English letters. Text: """
 
 def extract(text):
     if S.get("GEMINI_API_KEY"):
@@ -201,7 +216,7 @@ def extract(text):
 # ---------- form state ----------
 MAXI = 8   # ek LR mein max item lines
 KEYS = ["lr_no", "consignor", "consignee", "frm", "to", "truck",
-        "weight", "cweight", "freight", "advance", "value", "invoice"]
+        "weight", "freight", "advance", "value", "invoice"]
 def init():
     for k in KEYS:
         st.session_state.setdefault("f_" + k, "")
@@ -210,11 +225,9 @@ def init():
         for p in ("ipk", "ipack", "idesc"):
             st.session_state.setdefault(f"f_{p}_{i}", "")
     st.session_state.setdefault("f_ftype", "TBB")
-    st.session_state.setdefault("f_wunit", "KG"); st.session_state.setdefault("f_cunit", "KG")
     st.session_state.setdefault("f_date", dt.date.today())
     if not st.session_state["f_lr_no"]:
         st.session_state["f_lr_no"] = next_lr_no()
-init()
 
 LABEL = {"lr_no": "LR No.", "consignor": "Consignor", "consignee": "Consignee", "frm": "From", "to": "To",
          "truck": "Truck No.",
@@ -245,12 +258,12 @@ def apply(d):
             st.session_state[f"f_ipack_{i}"] = str(it.get("packing", "") or "").strip()
             st.session_state[f"f_idesc_{i}"] = str(it.get("descr", "") or "").strip()
         filled.append(f"Items ({len(items)})")
-    for uk, sk, lab in (("wunit", "f_wunit", "Actual unit"), ("cunit", "f_cunit", "Charged unit")):
-        u = str(d.get(uk, "") or "").strip().upper()
-        u = {"TON": "MT", "TONS": "MT", "TONNE": "MT", "FIXED": "Fixed"}.get(u, u)
-        if u in ("MT", "KG", "Fixed"):
-            st.session_state[sk] = u
-            filled.append(lab)
+    w = str(d.get("weight", "") or "").strip() or str(d.get("cweight", "") or "").strip()
+    u = str(d.get("wunit", "") or "").strip() or str(d.get("cunit", "") or "").strip()
+    if w or u:
+        st.session_state["f_weight"] = parse_wt(f"{w} {u}")[0]
+        if "Weight Actual" not in filled:
+            filled.append("Weight Actual")
     if d.get("ftype") in ("TBB", "To Pay", "Paid"):
         st.session_state["f_ftype"] = d["ftype"]
         filled.append("Freight type")
@@ -276,13 +289,42 @@ def get_items(ss):
             out.append(it)
     return out
 
+def parse_wt(text):
+    """Actual Wt box ka text ('2 MT', '500 kg', '2.5 ton', 'Fixed', '5 MT fixed') ->
+    (chhapne wala text, unit 'KG'/'MT'/'Fixed'). Unit na likha ho to KG."""
+    t = str(text or "").strip()
+    if not t:
+        return "", "KG"
+    low = t.lower()
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", t)
+    n = m.group(0).replace(",", "") if m else ""
+    fixed = "fix" in low
+    low = re.sub(r"fix(ed)?", " ", low)   # '3mtfixed' jaisa likha ho to bhi MT pakde
+    # number se chipka unit bhi chalega: 3MT, 3mt, 2.5ton, 500kg
+    if re.search(r"(?<![a-z])(mt|m\.\s*t\.?|tons?|tonnes?|tn)(?![a-z])|टन", low):
+        base = "MT"
+    elif re.search(r"(kg|kgs|kilo|किलो)", low):
+        base = "KG"
+    else:
+        base = "KG" if n else ""
+    if fixed:
+        return (f"{n} {base} FIXED".replace("  ", " ") if n else "FIXED"), "Fixed"
+    return (f"{n} {base}" if n else t), (base or "KG")
+
 def wtxt(d, which="weight"):
-    """Weight ka chhapa jaane wala text: '500 KG', '2.5 MT' ya 'Fixed'."""
-    unit = d.get("wunit" if which == "weight" else "cunit") or "KG"
-    if unit == "Fixed":
-        return "Fixed"
-    v = str(d.get(which, "") or "").strip()
-    return f"{v} {unit}" if v else ""
+    """Chhapa jaane wala text. Actual: '2 MT', '500 KG', 'Fixed'. Charged: sirf unit - 'MT', 'KG' ya 'FIXED'."""
+    wunit = d.get("wunit") or "KG"
+    v = str(d.get("weight", "") or "").strip()
+    if which == "weight":
+        if wunit == "Fixed" and not v:
+            return "FIXED"
+        if v and not re.search(r"[A-Za-z\u0900-\u097F]", v):   # purane LR: sirf number + alag unit
+            return f"{v} {wunit}"
+        return v
+    unit = d.get("cunit") or wunit
+    if not v and unit != "Fixed":
+        return ""
+    return {"Fixed": "FIXED"}.get(unit, unit)
 
 def items_summary(items):
     """DB / list / WhatsApp ke liye chhota saar."""
@@ -750,8 +792,7 @@ def edit_lr_cb(d):
         ss[f"f_ipack_{i}"] = str(it.get("packing", "") or "")
         ss[f"f_idesc_{i}"] = str(it.get("descr", "") or "")
     ss["f_ftype"] = d.get("ftype") if d.get("ftype") in ("TBB", "To Pay", "Paid") else "TBB"
-    ss["f_wunit"] = d.get("wunit") if d.get("wunit") in ("KG", "MT", "Fixed") else "KG"
-    ss["f_cunit"] = d.get("cunit") if d.get("cunit") in ("KG", "MT", "Fixed") else "KG"
+    ss["f_weight"] = wtxt(d, "weight")
     ss["f_sign"] = bool(d.get("sign", True))
     try:
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
@@ -769,7 +810,6 @@ def reset_form():
     for k in KEYS:
         st.session_state["f_" + k] = ""
     st.session_state["f_ftype"] = "TBB"
-    st.session_state["f_wunit"] = "KG"; st.session_state["f_cunit"] = "KG"
     st.session_state["spoken"] = ""
     st.session_state["last_audio"] = None
 
@@ -791,10 +831,121 @@ if "lr" in st.query_params:
         st.error("Ye LR link sahi nahi hai ya badal diya gaya hai. Nayi QR scan karein.")
     st.stop()
 
+# ---------- Password (login ID nahi, sirf password) ----------
+import secrets as _secrets
+
+def _pw_hash(pw, salt=None):
+    salt = salt or _secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt), 200_000).hex()
+    return f"{salt}${h}"
+
+def _pw_ok(pw, stored):
+    try:
+        salt, h = stored.split("$", 1)
+        return hmac.compare_digest(_pw_hash(pw, salt).split("$", 1)[1], h)
+    except Exception:
+        return False
+
+def pw_get():
+    """Saved password ka hash ('' = abhi password nahi bana). Online ho to Supabase, warna lr.db."""
+    sb = _sb()
+    if sb:
+        import requests
+        r = requests.get(sb[0] + f"/rest/v1/lr_store?select=data&lr_no=eq.{PW_ROW}", headers=sb[1], timeout=20)
+        _chk(r)
+        rows = r.json()
+        return rows[0]["data"] if rows else ""
+    with db() as c:
+        r = c.execute("select v from settings where k='APP_PASSWORD_HASH'").fetchone()
+    return r[0] if r and r[0] else ""
+
+def pw_set(pw):
+    hv = _pw_hash(pw)
+    sb = _sb()
+    if sb:
+        import requests
+        h = dict(sb[1]); h["Prefer"] = "resolution=merge-duplicates"
+        r = requests.post(sb[0] + "/rest/v1/lr_store?on_conflict=lr_no", headers=h, timeout=20,
+                          json={"lr_no": PW_ROW, "data": hv, "updated": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"})
+        _chk(r)
+        return
+    with db() as c:
+        c.execute("insert or replace into settings values('APP_PASSWORD_HASH', ?)", (hv,))
+
+def pw_check(pw, stored):
+    """Saved password, ya secrets ka MASTER_PASSWORD (password bhool jaane par)."""
+    master = str(S.get("MASTER_PASSWORD", "")).strip()
+    return bool(pw) and ((stored and _pw_ok(pw, stored)) or (master and hmac.compare_digest(pw, master)))
+
+def login_gate():
+    ss = st.session_state
+    if ss.get("auth"):
+        return
+    try:
+        stored = pw_get()
+    except Exception as e:
+        st.error(f"Password check nahi ho paya: {e}")
+        st.stop()
+    st.title("🚚 " + (cfg("COMPANY_NAME") or "SN Voice LR"))
+    if not stored:
+        st.subheader("🔐 Naya password banayein")
+        st.caption("Pehli baar: app ke liye password rakhein. Aage se app kholne par sirf yahi password daalna hoga.")
+        with st.form("pw_new"):
+            p1 = st.text_input("Naya password", type="password")
+            p2 = st.text_input("Password dobara", type="password")
+            if st.form_submit_button("✅ Password set karein", type="primary", use_container_width=True):
+                if len(p1) < 4:
+                    st.error("Password kam se kam 4 akshar ka rakhein.")
+                elif p1 != p2:
+                    st.error("Dono password ek jaise nahi hain.")
+                else:
+                    try:
+                        pw_set(p1); ss["auth"] = True; st.rerun()
+                    except Exception as e:
+                        st.error(f"Password save nahi hua: {e}")
+    else:
+        st.subheader("🔐 Password daalein")
+        with st.form("pw_login"):
+            p = st.text_input("Password", type="password")
+            if st.form_submit_button("🔓 Kholein", type="primary", use_container_width=True):
+                if pw_check(p, stored):
+                    ss["auth"] = True; st.rerun()
+                else:
+                    st.error("Password galat hai.")
+    st.stop()
+
+login_gate()
+
 # ---------- UI ----------
+init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
 st.caption(cfg("COMPANY_NAME"))
-page = st.radio("Menu", ["Naya LR", "Saved LR", "Company Details"], horizontal=True, key="page", label_visibility="collapsed")
+page = st.radio("Menu", ["Naya LR", "Saved LR", "Company Details", "🔐 Password"], horizontal=True, key="page", label_visibility="collapsed")
+
+if page == "🔐 Password":
+    st.subheader("Password badlein")
+    with st.form("pw_change", clear_on_submit=True):
+        old = st.text_input("Purana password", type="password")
+        n1 = st.text_input("Naya password", type="password")
+        n2 = st.text_input("Naya password dobara", type="password")
+        if st.form_submit_button("💾 Password badlein", type="primary", use_container_width=True):
+            try:
+                if not pw_check(old, pw_get()):
+                    st.error("Purana password galat hai.")
+                elif len(n1) < 4:
+                    st.error("Naya password kam se kam 4 akshar ka rakhein.")
+                elif n1 != n2:
+                    st.error("Naye dono password ek jaise nahi hain.")
+                else:
+                    pw_set(n1)
+                    st.success("Password badal gaya. Agli baar naya password daalein.")
+            except Exception as e:
+                st.error(f"Password nahi badla: {e}")
+    st.caption("Password bhool jaayein to Streamlit Secrets mein MASTER_PASSWORD = \"koi password\" daalkar usse khol sakte hain, phir yahan naya password rakh dein.")
+    st.divider()
+    if st.button("🚪 Logout", use_container_width=True):
+        st.session_state["auth"] = False
+        st.rerun()
 
 if page == "Naya LR":
     if st.session_state.get("edit_lr"):
@@ -813,26 +964,31 @@ if page == "Naya LR":
     c1, c2 = st.columns(2)
     c1.text_input("LR No.", key="f_lr_no")
     c2.date_input("Date", key="f_date")
+    _no = _norm_no(st.session_state["f_lr_no"])
+    if _no and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no:
+        st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
+                   "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
     st.text_input("Consignor", key="f_consignor")
     st.text_input("Consignee", key="f_consignee")
     c1, c2 = st.columns(2)
     c1.text_input("From", key="f_frm"); c2.text_input("To", key="f_to")
     st.text_input("Truck No.", key="f_truck")
-    st.markdown("**Items** (Packages · Method of Packing · Description)")
+    st.markdown("**Items** (Packages · Method of Packing · Description · Weight sirf pehli line mein)")
+    _wtext, _wunit = parse_wt(st.session_state["f_weight"])
     for i in range(int(st.session_state["n_items"])):
-        a, b, c = st.columns([1, 2, 4])
+        a, b, c, w1, w2 = st.columns([1, 1.6, 3, 1.5, 1.1])
         hide = "visible" if i == 0 else "collapsed"
         a.text_input("Packages", key=f"f_ipk_{i}", label_visibility=hide, placeholder="Pkgs")
         b.text_input("Method of Packing", key=f"f_ipack_{i}", label_visibility=hide, placeholder="Packing")
         c.text_input("Description (said to contain)", key=f"f_idesc_{i}", label_visibility=hide, placeholder="Description")
+        if i == 0:   # Actual / Charged weight sirf pehle item ke saath; 2nd, 3rd item mein khaali
+            w1.text_input("Weight Actual", key="f_weight", placeholder="2 MT / 500 KG / Fixed",
+                          help="Unit saath mein likhein: 2 MT, 500 KG ya Fixed. Sirf number likha to KG maana jaayega.")
+            w2.text_input("Weight Charged", value=wtxt({"weight": _wtext, "wunit": _wunit}, "cweight"), disabled=True,
+                          help="Apne aap bharta hai: MT, KG ya FIXED")
     i1, i2 = st.columns(2)
     i1.button("➕ Item jodein", use_container_width=True, on_click=add_item, disabled=st.session_state["n_items"] >= MAXI)
     i2.button("➖ Aakhri item hatayein", use_container_width=True, on_click=del_item, disabled=st.session_state["n_items"] <= 1)
-    w1, w2, w3, w4 = st.columns([1.3, 1, 1.3, 1])
-    w1.text_input("Weight Actual", key="f_weight", disabled=st.session_state["f_wunit"] == "Fixed")
-    w2.selectbox("Unit", ["KG", "MT", "Fixed"], key="f_wunit")
-    w3.text_input("Weight Charged", key="f_cweight", disabled=st.session_state["f_cunit"] == "Fixed")
-    w4.selectbox("Unit ", ["KG", "MT", "Fixed"], key="f_cunit")
     c1, c2, c3 = st.columns(3)
     c1.selectbox("Freight", ["TBB", "To Pay", "Paid"], key="f_ftype")
     c2.text_input("Freight Rs.", key="f_freight"); c3.text_input("Advance Rs.", key="f_advance")
@@ -847,7 +1003,8 @@ if page == "Naya LR":
     d["items"] = get_items(st.session_state)
     d["packages"], d["packing"], d["descr"] = items_summary(d["items"])
     d["sign"] = st.session_state["f_sign"]
-    d["wunit"] = st.session_state["f_wunit"]; d["cunit"] = st.session_state["f_cunit"]
+    d["weight"], d["wunit"] = parse_wt(st.session_state["f_weight"])
+    d["cweight"] = ""; d["cunit"] = d["wunit"]
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
     b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
