@@ -1033,7 +1033,8 @@ def make_bill_pdf(d, b):
         c.setFillColorRGB(0, 0, 0); c.setFont(f, sz)
         {"l": c.drawString, "c": c.drawCentredString, "r": c.drawRightString}[al](x, Y(y), s)
     def L(x1, y1, x2, y2, w=0.5):
-        c.setStrokeColorRGB(0.55, 0.55, 0.55) if w < 0.6 else c.setStrokeColorRGB(0, 0, 0)
+        g_ = 0.55 if w < 0.6 else 0.0   # (if/else ek line mein likhne par Streamlit screen par "None" chhapta tha)
+        c.setStrokeColorRGB(g_, g_, g_)
         c.setLineWidth(w); c.line(x1, Y(y1), x2, Y(y2))
     def wrap(s, f, sz, w):
         out = []
