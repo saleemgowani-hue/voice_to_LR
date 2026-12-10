@@ -954,7 +954,7 @@ if "lr" in st.query_params:
     st.stop()
 
 
-# ---------- BILL / INVOICE (har LR ka ek bill, Tally jaisa format) ----------
+# ---------- BILL / INVOICE (har LR ka ek bill, GST invoice format) ----------
 GST_STATES = {"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh", "05": "Uttarakhand",
     "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim",
     "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur", "15": "Mizoram", "16": "Tripura", "17": "Meghalaya",
@@ -1330,9 +1330,6 @@ def save_bill(d, b, auto=False):
         ss["bmsg"] = ("error", f"Invoice No {b['inv_no']} pehle se LR {used[_norm_no(b['inv_no'])]} ke bill mein hai. Bill save nahi hua.")
         return False
     try:
-        old = (lr_get(d["lr_no"]) or {}).get("bill") or {}
-        if old.get("tally") and "tally" not in b:   # Tally mein bheja gaya - ye yaad rahe
-            b = dict(b); b["tally"] = old["tally"]
         nd = dict(d); nd["bill"] = b
         lr_save(nd)
         bill_party_save(b["buyer"], b.get("buyer_addr", ""), b.get("buyer_gstin", ""), b.get("buyer_state", ""), b.get("tax", "NONE"))
@@ -1340,17 +1337,6 @@ def save_bill(d, b, auto=False):
             old = bill_parties().get(_pkey(b.get("shipto", "")), {})
             bill_party_save(b.get("shipto", ""), b.get("ship_addr", ""), b.get("ship_gstin", ""), b.get("ship_state", ""), old.get("tax", "NONE"))
         ss["bmsg"] = ("success", f"Bill {b['inv_no']} (LR {d['lr_no']}) save ho gaya.")
-        if cfg("TALLY_AUTO") == "1" and not ss.get("_tally_busy") and not (lr_get(d["lr_no"]) or {}).get("bill", {}).get("tally"):
-            ss["_tally_busy"] = True
-            try:
-                ok, m = send_to_tally(d, b)
-                if ok:
-                    nd = lr_get(d["lr_no"]) or dict(d)
-                    nb = dict(nd.get("bill") or b); nb["tally"] = dt.datetime.now().strftime("%d-%m-%Y %H:%M")
-                    nd["bill"] = nb; lr_save(nd)
-                ss["bmsg"] = ("success" if ok else "warning", f"Bill save ho gaya. " + ("✅ " + m if ok else "Tally: " + m))
-            finally:
-                ss["_tally_busy"] = False
         return True
     except Exception as e:
         ss["bmsg"] = ("error", f"Bill save nahi hua: {e}")
@@ -1532,290 +1518,12 @@ def bill_page():
     if "bmsg" in ss:
         kind, txt = ss.pop("bmsg")
         getattr(st, kind)(txt)
-    tsent = (d.get("bill") or {}).get("tally")
-    st.markdown("**Tally**")
-    t1, t2 = st.columns(2)
-    if tsent:
-        t1.caption(f"✅ Ye bill {tsent} ko Tally mein bheja ja chuka hai. Dobara bhejne se Tally mein doosri entry ban jaayegi.")
-        again = t1.checkbox("Haan, dobara bhejna hai", key="t_again")
-    else:
-        again = True
-    t1.button("📤 Tally mein bhejein", use_container_width=True, disabled=not again, on_click=tally_send_cb, args=(d, b))
-    try:
-        party_guess = str(b.get("buyer", "")).strip()
-        txml = tally_voucher_xml(d, b, party_guess)
-        t2.download_button("⬇️ Tally import file (XML)", txml.encode("utf-8"), file_name=f"Tally_{re.sub(r'[^A-Za-z0-9_-]+', '_', b['inv_no'])}.xml",
-                           mime="application/xml", use_container_width=True,
-                           help="Tally mein: Import > Transactions se ye file daalein (party ledger pehle se Tally mein hona chahiye).")
-    except Exception:
-        pass
     with st.expander("👁️ Bill ka preview"):
         try:
             st.image(pdf_to_png(pdf), use_container_width=True)
         except Exception as e:
             st.caption(f"Preview nahi bana: {e}")
 
-
-# ---------- TALLY (TallyPrime) - bill ko GST SALE voucher bana kar seedhe Tally mein ----------
-# Tally mein: F1 Help > Settings > Connectivity > "TallyPrime acts as" = Both / Server, Port 9000.
-import html as _html
-
-def _x(v):
-    return _html.escape(str(v if v is not None else ""), quote=True)
-
-def tally_url():
-    u = cfg("TALLY_URL", "http://localhost:9000").strip() or "http://localhost:9000"
-    return u if u.startswith("http") else "http://" + u
-
-def tally_post(xml, timeout=15):
-    import requests
-    r = requests.post(tally_url(), data=xml.encode("utf-8"), timeout=timeout,
-                      headers={"Content-Type": "text/xml;charset=utf-8"})
-    r.raise_for_status()
-    t = r.content.decode("utf-8", "ignore")
-    return t.replace("\x00", "")
-
-def _company_xml():
-    c = cfg("TALLY_COMPANY").strip()
-    return f"<SVCURRENTCOMPANY>{_x(c)}</SVCURRENTCOMPANY>" if c else ""
-
-def tally_list(kind):
-    """Tally se naamon ki list: kind = Company / Ledger / StockItem / VoucherType. Ledger par (naam, group)."""
-    fetch = "<NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>Parent</NATIVEMETHOD>" if kind in ("Ledger", "VoucherType") else "<NATIVEMETHOD>Name</NATIVEMETHOD>"
-    xml = ("<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>"
-           "<ID>SNList</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>"
-           + ("" if kind == "Company" else _company_xml()) +
-           f"</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=\"SNList\" ISMODIFY=\"No\"><TYPE>{kind}</TYPE>{fetch}"
-           "</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>")
-    t = tally_post(xml)
-    tag = kind.upper()
-    out = []
-    for m in re.finditer(rf"<{tag}\s+NAME=\"([^\"]*)\"[^>]*>(.*?)</{tag}>", t, re.S):
-        par = re.search(r"<PARENT[^>]*>(.*?)</PARENT>", m.group(2), re.S)
-        out.append((_html.unescape(m.group(1)).strip(), _html.unescape(par.group(1)).strip() if par else ""))
-    if not out:   # kuch versions mein NAME tag andar hota hai
-        for m in re.finditer(rf"<{tag}\b[^>]*>.*?<NAME[^>]*>(.*?)</NAME>", t, re.S):
-            out.append((_html.unescape(m.group(1)).strip(), ""))
-    seen, res = set(), []
-    for n, pa in out:
-        if n and n.lower() not in seen:
-            seen.add(n.lower()); res.append((n, pa))
-    return res
-
-def tally_result(t):
-    """Import ka jawab: (created, altered, errors, error text)"""
-    g = lambda k: int((re.search(rf"<{k}>(\d+)</{k}>", t) or [0, 0])[1])
-    errs = [_html.unescape(e).strip() for e in re.findall(r"<LINEERROR>(.*?)</LINEERROR>", t, re.S)]
-    return g("CREATED"), g("ALTERED"), g("ERRORS") + (0 if g("ERRORS") else len(errs)), "; ".join(errs)
-
-def _import_xml(report, body):
-    return ("<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC>"
-            f"<REPORTNAME>{report}</REPORTNAME><STATICVARIABLES>{_company_xml()}</STATICVARIABLES></REQUESTDESC>"
-            f"<REQUESTDATA><TALLYMESSAGE xmlns:UDF=\"TallyUDF\">{body}</TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>")
-
-def tally_party_xml(b):
-    """Party ledger (Sundry Debtors) GSTIN, address, state ke saath."""
-    name = str(b.get("buyer", "")).strip()
-    state = GST_STATES.get(b.get("buyer_state") or "", "")
-    g = str(b.get("buyer_gstin", "")).strip().upper()
-    addr = "".join(f"<ADDRESS>{_x(a)}</ADDRESS>" for a in str(b.get("buyer_addr", "")).splitlines() if a.strip())
-    reg = "Regular" if g else "Unregistered/Consumer"
-    body = (f"<LEDGER NAME=\"{_x(name)}\" ACTION=\"Create\"><NAME.LIST><NAME>{_x(name)}</NAME></NAME.LIST>"
-            f"<PARENT>{_x(cfg('TALLY_PARTY_GROUP', 'Sundry Debtors'))}</PARENT><ISBILLWISEON>Yes</ISBILLWISEON>"
-            f"<COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE><LEDSTATENAME>{_x(state)}</LEDSTATENAME>"
-            + (f"<ADDRESS.LIST TYPE=\"String\">{addr}</ADDRESS.LIST>" if addr else "") +
-            f"<GSTREGISTRATIONTYPE>{reg}</GSTREGISTRATIONTYPE>" + (f"<PARTYGSTIN>{_x(g)}</PARTYGSTIN>" if g else "") +
-            # TallyPrime 4+ ke naye GST/address tags
-            f"<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM><GSTREGISTRATIONTYPE>{reg}</GSTREGISTRATIONTYPE>"
-            f"<STATE>{_x(state)}</STATE><PLACEOFSUPPLY>{_x(state)}</PLACEOFSUPPLY>" + (f"<GSTIN>{_x(g)}</GSTIN>" if g else "") +
-            "</LEDGSTREGDETAILS.LIST>"
-            f"<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM><MAILINGNAME>{_x(name)}</MAILINGNAME>"
-            + (f"<ADDRESS.LIST TYPE=\"String\">{addr}</ADDRESS.LIST>" if addr else "") +
-            f"<STATE>{_x(state)}</STATE><COUNTRY>India</COUNTRY></LEDMAILINGDETAILS.LIST></LEDGER>")
-    return _import_xml("All Masters", body)
-
-def _qty_unit(b):
-    """'1 Fixed' -> (1.0, 'Fixed'); '3 MT' -> (3.0, 'MT')"""
-    m = re.match(r"\s*([\d,]*\.?\d+)\s*(.*)$", str(b.get("qty", "") or ""))
-    if not m:
-        return 1.0, "Fixed"
-    q = float(m.group(1).replace(",", "") or 1)
-    u = m.group(2).strip() or "Fixed"
-    return (q if q > 0 else 1.0), u
-
-def tally_item_for(b):
-    _, u = _qty_unit(b)
-    unit = "MT" if u.upper() in ("MT", "TON", "TONS") else "KG" if u.upper().startswith("KG") else "FIXED"
-    key = ("TALLY_ITEM_GST_" if tax_mode(b.get("tax")) == "RCM5" else "TALLY_ITEM_NOGST_") + unit
-    return cfg(key).strip(), unit
-
-def tally_voucher_xml(d, b, party_ledger):
-    amt = round(num(b.get("amount")), 2)
-    q, u = _qty_unit(b)
-    item, _ = tally_item_for(b)
-    vtype = cfg("TALLY_VCH_TYPE", "GST SALE").strip() or "GST SALE"
-    sales = cfg("TALLY_SALES_LEDGER").strip()
-    date = str(b.get("inv_date", "")).replace("-", "")
-    state = GST_STATES.get(b.get("buyer_state") or "", "")
-    g = str(b.get("buyer_gstin", "")).strip().upper()
-    descr = str(b.get("descr", ""))
-    rate = round(amt / q, 2) if q else amt
-    no = str(b.get("inv_no", ""))
-    addr = "".join(f"<ADDRESS>{_x(a)}</ADDRESS>" for a in str(b.get("buyer_addr", "")).splitlines() if a.strip())
-    body = (f"<VOUCHER VCHTYPE=\"{_x(vtype)}\" ACTION=\"Create\" OBJVIEW=\"Invoice Voucher View\">"
-            f"<DATE>{date}</DATE><EFFECTIVEDATE>{date}</EFFECTIVEDATE><VOUCHERTYPENAME>{_x(vtype)}</VOUCHERTYPENAME>"
-            f"<VOUCHERNUMBER>{_x(no)}</VOUCHERNUMBER><REFERENCE>{_x(no)}</REFERENCE>"
-            f"<PARTYLEDGERNAME>{_x(party_ledger)}</PARTYLEDGERNAME><PARTYNAME>{_x(party_ledger)}</PARTYNAME>"
-            f"<BASICBUYERNAME>{_x(b.get('buyer'))}</BASICBUYERNAME><PARTYMAILINGNAME>{_x(b.get('buyer'))}</PARTYMAILINGNAME>"
-            + (f"<ADDRESS.LIST TYPE=\"String\">{addr}</ADDRESS.LIST><BASICBUYERADDRESS.LIST TYPE=\"String\">{addr}</BASICBUYERADDRESS.LIST>" if addr else "") +
-            (f"<PARTYGSTIN>{_x(g)}</PARTYGSTIN><CONSIGNEEGSTIN>{_x(g)}</CONSIGNEEGSTIN>" if g else "") +
-            f"<STATENAME>{_x(state)}</STATENAME><PLACEOFSUPPLY>{_x(state)}</PLACEOFSUPPLY><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>"
-            f"<GSTREGISTRATIONTYPE>{'Regular' if g else 'Unregistered/Consumer'}</GSTREGISTRATIONTYPE>"
-            f"<BASICSHIPDOCUMENTNO>{_x(b.get('disp_doc'))}</BASICSHIPDOCUMENTNO><BASICSHIPPEDBY>{_x(b.get('through'))}</BASICSHIPPEDBY>"
-            f"<BASICFINALDESTINATION>{_x(b.get('dest'))}</BASICFINALDESTINATION><BASICSHIPVESSELNO>{_x(b.get('vehicle'))}</BASICSHIPVESSELNO>"
-            f"<BILLOFLADINGNO>{_x(b.get('lading'))}</BILLOFLADINGNO>"
-            f"<BASICSHIPPINGDATE>{str(b.get('dn_date', '')).replace('-', '')}</BASICSHIPPINGDATE>"
-            f"<BASICORDERREF>{_x(b.get('order'))}</BASICORDERREF><BASICDUEDATEOFPYMT></BASICDUEDATEOFPYMT>"
-            f"<NARRATION>{_x('LR ' + str(d.get('lr_no', '')) + ' - ' + descr)}</NARRATION>"
-            "<PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><ISINVOICE>Yes</ISINVOICE><VCHENTRYMODE>Item Invoice</VCHENTRYMODE>"
-            "<ALLINVENTORYENTRIES.LIST>"
-            f"<STOCKITEMNAME>{_x(item)}</STOCKITEMNAME>"
-            f"<BASICUSERDESCRIPTION.LIST TYPE=\"String\"><BASICUSERDESCRIPTION>{_x(str(d.get('lr_no', '')) + ' ' + descr)}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>"
-            f"<ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><RATE>{rate:.2f}/{_x(u)}</RATE><AMOUNT>{amt:.2f}</AMOUNT>"
-            f"<ACTUALQTY> {q:g} {_x(u)}</ACTUALQTY><BILLEDQTY> {q:g} {_x(u)}</BILLEDQTY>"
-            f"<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>{_x(sales)}</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>"
-            f"<AMOUNT>{amt:.2f}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>"
-            f"<LEDGERENTRIES.LIST><LEDGERNAME>{_x(party_ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>"
-            f"<ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>{-amt:.2f}</AMOUNT>"
-            f"<BILLALLOCATIONS.LIST><NAME>{_x(no)}</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>{-amt:.2f}</AMOUNT></BILLALLOCATIONS.LIST>"
-            "</LEDGERENTRIES.LIST></VOUCHER>")
-    return _import_xml("Vouchers", body)
-
-def tally_party_ledger(b, ledgers):
-    """Tally mein party ledger dhoondho (naam se, chhote-bade akshar/space ka farak chhod kar)."""
-    want = _pkey(b.get("buyer"))
-    alias = bill_parties().get(want, {}).get("tally_ledger")
-    names = {_pkey(n): n for n, _ in ledgers}
-    if alias and _pkey(alias) in names:
-        return names[_pkey(alias)]
-    if want in names:
-        return names[want]
-    m = difflib.get_close_matches(want, list(names), n=1, cutoff=0.92)
-    return names[m[0]] if m else None
-
-def tally_check_settings(b):
-    miss = []
-    if not cfg("TALLY_SALES_LEDGER").strip():
-        miss.append("Sales/Freight ledger")
-    item, unit = tally_item_for(b)
-    if not item:
-        miss.append(f"{'GST' if tax_mode(b.get('tax')) == 'RCM5' else 'Non GST'} {unit} ka stock item")
-    return miss
-
-def send_to_tally(d, b, create_party=True):
-    """Bill ko Tally mein bhejta hai. Return (ok, message)."""
-    miss = tally_check_settings(b)
-    if miss:
-        return False, "Pehle '⚙️ Tally' page par chunein: " + ", ".join(miss)
-    try:
-        ledgers = tally_list("Ledger")
-    except Exception as e:
-        return False, f"Tally se connect nahi hua ({tally_url()}). Tally khula hai aur Connectivity (port 9000) on hai? [{e}]"
-    party = tally_party_ledger(b, ledgers)
-    made = ""
-    if not party:
-        if not create_party:
-            return False, f"Tally mein '{b.get('buyer')}' naam ka ledger nahi mila."
-        c, a, er, msg = tally_result(tally_post(tally_party_xml(b)))
-        if er or not (c or a):
-            return False, f"Tally mein party ledger nahi bana: {msg or 'Tally ne mana kiya'}"
-        party = str(b.get("buyer", "")).strip(); made = f" (naya ledger '{party}' bhi bana)"
-    c, a, er, msg = tally_result(tally_post(tally_voucher_xml(d, b, party)))
-    if er or not (c or a):
-        return False, f"Tally ne voucher nahi liya: {msg or 'koi error'}"
-    return True, f"Bill {b.get('inv_no')} Tally mein '{cfg('TALLY_VCH_TYPE', 'GST SALE')}' voucher ban gaya{made}."
-
-def tally_send_cb(d, b):
-    ss = st.session_state
-    ss["_tally_busy"] = True   # save_bill khud na bheje (do baar entry na bane)
-    try:
-        if not save_bill(d, b):
-            return
-    finally:
-        ss["_tally_busy"] = False
-    ok, msg = send_to_tally(d, b)
-    if ok:
-        try:
-            nd = lr_get(d["lr_no"]) or dict(d)
-            nb = dict(nd.get("bill") or b); nb["tally"] = dt.datetime.now().strftime("%d-%m-%Y %H:%M")
-            nd["bill"] = nb; lr_save(nd)
-        except Exception:
-            pass
-        ss["bmsg"] = ("success", "✅ " + msg)
-    else:
-        ss["bmsg"] = ("error", msg)
-
-def tally_page():
-    ss = st.session_state
-    st.subheader("⚙️ Tally (TallyPrime) settings")
-    st.caption("Bill ko seedhe Tally mein GST SALE voucher bana kar bhejne ke liye. Ye sirf laptop (offline) software mein chalega, "
-               "jahan Tally usi computer ya office network par ho.")
-    with st.expander("Tally mein ek baar ye setting karein", expanded=False):
-        st.markdown("1. TallyPrime kholein, apni company kholein.\n"
-                    "2. **F1 (Help) > Settings > Connectivity** (purane version: F12 > Advanced Configuration).\n"
-                    "3. **TallyPrime acts as** = `Both` (ya `Server`), **Port** = `9000`. Save karke Tally ek baar band-chalu karein.\n"
-                    "4. Entry bhejte waqt Tally khula rahe.")
-    url = st.text_input("Tally ka address", value=tally_url(), help="Usi computer par: http://localhost:9000 | Doosre computer par: http://192.168.x.x:9000")
-    if st.button("🔌 Tally se connect karke list laayein", type="primary", use_container_width=True):
-        with db() as c:
-            c.execute("insert or replace into settings values('TALLY_URL', ?)", (url.strip(),))
-        try:
-            ss["t_companies"] = [n for n, _ in tally_list("Company")]
-            ss["t_ledgers"] = tally_list("Ledger")
-            ss["t_items"] = [n for n, _ in tally_list("StockItem")]
-            ss["t_vtypes"] = tally_list("VoucherType")
-            ss["t_msg"] = ("success", f"Tally se jud gaya: {len(ss['t_ledgers'])} ledger, {len(ss['t_items'])} stock item mile.")
-        except Exception as e:
-            ss["t_msg"] = ("error", f"Tally se connect nahi hua: {e}. Tally khula hai aur Connectivity on hai?")
-    if "t_msg" in ss:
-        getattr(st, ss["t_msg"][0])(ss["t_msg"][1])
-    if not ss.get("t_ledgers"):
-        st.info("Pehle upar wala button dabayein - phir Tally ke ledger/item yahan dropdown mein aayenge.")
-        return
-    def pick(label, opts, key, default="", help=None):
-        opts = [""] + list(opts)
-        cur = cfg(key, default)
-        if cur and cur not in opts:
-            opts.append(cur)
-        return st.selectbox(label, opts, index=opts.index(cur) if cur in opts else 0, key="tsel_" + key, help=help,
-                            format_func=lambda x: x or "— chunein —")
-    vals = {}
-    vals["TALLY_COMPANY"] = pick("Company", ss.get("t_companies", []), "TALLY_COMPANY", help="Khaali = Tally mein jo company abhi khuli hai")
-    vt = [n for n, pa in ss.get("t_vtypes", []) if "sale" in (n + pa).lower()] or [n for n, _ in ss.get("t_vtypes", [])]
-    vals["TALLY_VCH_TYPE"] = pick("Voucher type", vt, "TALLY_VCH_TYPE", "GST SALE")
-    sales = [n for n, pa in ss["t_ledgers"] if "sales" in pa.lower() or "income" in pa.lower()] or [n for n, _ in ss["t_ledgers"]]
-    vals["TALLY_SALES_LEDGER"] = pick("Sales / Freight ledger (item ke saath lagne wala)", sales, "TALLY_SALES_LEDGER")
-    groups = sorted({pa for _, pa in ss["t_ledgers"] if pa}) or ["Sundry Debtors"]
-    vals["TALLY_PARTY_GROUP"] = pick("Nayi party ka ledger kis group mein bane", groups, "TALLY_PARTY_GROUP", "Sundry Debtors")
-    st.markdown("**Stock item** (bill ki Quantity ke unit ke hisaab se)")
-    items = ss.get("t_items", [])
-    up = {i.upper(): i for i in items}
-    c1, c2 = st.columns(2)
-    for unit in ("FIXED", "MT", "KG"):
-        vals["TALLY_ITEM_GST_" + unit] = c1.selectbox(f"GST bill - {unit}", [""] + items,
-            index=([""] + items).index(cfg("TALLY_ITEM_GST_" + unit, up.get(unit, ""))) if cfg("TALLY_ITEM_GST_" + unit, up.get(unit, "")) in items else 0,
-            key="tsel_g_" + unit, format_func=lambda x: x or "— chunein —")
-        dflt = up.get("RCM " + unit, "")
-        vals["TALLY_ITEM_NOGST_" + unit] = c2.selectbox(f"Non GST bill - {unit}", [""] + items,
-            index=([""] + items).index(cfg("TALLY_ITEM_NOGST_" + unit, dflt)) if cfg("TALLY_ITEM_NOGST_" + unit, dflt) in items else 0,
-            key="tsel_n_" + unit, format_func=lambda x: x or "— chunein —")
-    st.checkbox("Bill save karte hi apne aap Tally mein bhi bhejein", value=cfg("TALLY_AUTO") == "1", key="t_auto")
-    if st.button("💾 Tally settings save karein", use_container_width=True):
-        with db() as c:
-            for k, v in vals.items():
-                c.execute("insert or replace into settings values(?,?)", (k, str(v or "").strip()))
-            c.execute("insert or replace into settings values('TALLY_AUTO', ?)", ("1" if ss.get("t_auto") else "0",))
-        st.success("Tally settings save ho gayi.")
 
 # ---------- Password (login ID nahi, sirf password) ----------
 import secrets as _secrets
@@ -1906,7 +1614,8 @@ login_gate()
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
 st.caption(cfg("COMPANY_NAME"))
-page = st.radio("Menu", ["Naya LR", "Saved LR", "🧾 Bill", "⚙️ Tally", "Company Details", "🔐 Password"], horizontal=True, key="page", label_visibility="collapsed")
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "Company Details", "🔐 Password"]
+page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
 
 if page == "🔐 Password":
     st.subheader("Password badlein")
@@ -1936,8 +1645,6 @@ if page == "🔐 Password":
 if page == "🧾 Bill":
     bill_page()
 
-if page == "⚙️ Tally":
-    tally_page()
 
 if page == "Naya LR":
     if st.session_state.get("edit_lr"):
