@@ -62,7 +62,7 @@ def _chk(r):
         raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
 
 def lr_pack(d):
-    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit"]}
+    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst"]}
     o["sign"] = bool(d.get("sign", True)); o["items"] = d.get("items") or []
     if d.get("bill"):
         o["bill"] = d["bill"]
@@ -138,6 +138,7 @@ def lr_save(d):
                           json={"lr_no": d["lr_no"], "data": data, "updated": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"})
         _chk(r)
         lr_numbers.clear()
+        remember_gst(d)
         return
     cols = ["lr_no", "date", "consignor", "consignee", "frm", "to_", "truck", "packages", "packing", "descr",
             "weight", "cweight", "ftype", "freight", "advance", "value", "invoice"]
@@ -150,6 +151,7 @@ def lr_save(d):
         else:
             c.execute(f"insert into lr({','.join(cols)},items,data,updated,created) values({','.join('?' * (len(cols) + 4))})", vals + [now])
     lr_numbers.clear()
+    remember_gst(d)
 
 def next_lr_no():
     pre = cfg("LR_PREFIX", "LR")
@@ -227,6 +229,48 @@ def extract(text):
     raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
     return json.loads(raw)
 
+# ---------- Party GST (ek baar daala to yaad rehta hai) ----------
+GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+
+def _pkey(name):
+    return re.sub(r"\s+", " ", str(name or "")).strip().upper()
+
+def gst_master():
+    """{PARTY NAAM: GSTIN} - bill wali party list se."""
+    try:
+        return {k: v.get("gstin", "") for k, v in bill_parties().items() if v.get("gstin")}
+    except Exception:
+        return {}
+
+def remember_gst(d):
+    """LR save hone par Consignor/Consignee ka GSTIN party list mein yaad rakho (address/GST type wahi rehte hain)."""
+    try:
+        p = bill_parties(); changed = False
+        for who in ("consignor", "consignee"):
+            nm, g = str(d.get(who, "") or "").strip(), str(d.get(who + "_gst", "") or "").strip().upper()
+            if not nm or not g:
+                continue
+            rec = p.get(_pkey(nm), {"name": nm, "addr": "", "tax": "NONE"})
+            if rec.get("gstin") != g:
+                rec["gstin"] = g
+                code = state_of(g)[0]
+                if code in GST_STATES:
+                    rec["state"] = code
+                p[_pkey(nm)] = rec; changed = True
+        if changed:
+            kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False))
+    except Exception:
+        pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
+
+def _party_gst_cb(who):
+    """Consignor/Consignee ka naam badla to uska saved GSTIN bhar do (na mile to khaali)."""
+    ss = st.session_state
+    k = "f_cnor_gst" if who == "consignor" else "f_cnee_gst"
+    ss[k] = gst_master().get(_pkey(ss.get("f_" + who)), "")
+
+def _gst_upper_cb(k):
+    st.session_state[k] = re.sub(r"\s+", "", str(st.session_state.get(k, ""))).upper()
+
 # ---------- form state ----------
 MAXI = 8   # ek LR mein max item lines
 KEYS = ["lr_no", "consignor", "consignee", "frm", "to", "truck",
@@ -240,6 +284,7 @@ def init():
             st.session_state.setdefault(f"f_{p}_{i}", "")
     st.session_state.setdefault("f_ftype", "TBB")
     st.session_state.setdefault("f_date", dt.date.today())
+    st.session_state.setdefault("f_cnor_gst", ""); st.session_state.setdefault("f_cnee_gst", "")
     if not st.session_state["f_lr_no"]:
         st.session_state["f_lr_no"] = next_lr_no()
 
@@ -286,6 +331,9 @@ def apply(d):
             st.session_state["f_date"] = dt.date.fromisoformat(d["date"])
     except ValueError:
         pass
+    for who in ("consignor", "consignee"):
+        if str(d.get(who, "") or "").strip():
+            _party_gst_cb(who)
     return filled
 
 def num(x):
@@ -847,6 +895,9 @@ def edit_lr_cb(d):
     ss["f_ftype"] = d.get("ftype") if d.get("ftype") in ("TBB", "To Pay", "Paid") else "TBB"
     ss["f_weight"] = wtxt(d, "weight")
     ss["f_sign"] = bool(d.get("sign", True))
+    gm = gst_master()
+    ss["f_cnor_gst"] = d.get("consignor_gst") or gm.get(_pkey(d.get("consignor")), "")
+    ss["f_cnee_gst"] = d.get("consignee_gst") or gm.get(_pkey(d.get("consignee")), "")
     try:
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
     except ValueError:
@@ -863,6 +914,7 @@ def reset_form():
     for k in KEYS:
         st.session_state["f_" + k] = ""
     st.session_state["f_ftype"] = "TBB"
+    st.session_state["f_cnor_gst"] = ""; st.session_state["f_cnee_gst"] = ""
     st.session_state["spoken"] = ""
     st.session_state["last_audio"] = None
     # mic recording aur upload ki hui file bhi hatao: naya key = naya khaali widget
@@ -1004,7 +1056,7 @@ def bill_party_save(name, addr, gstin, state, tax):
     if not str(name).strip():
         return
     p = bill_parties()
-    p[str(name).strip().upper()] = {"name": str(name).strip(), "addr": addr, "gstin": str(gstin).strip().upper(), "state": state, "tax": tax}
+    p[_pkey(name)] = {"name": str(name).strip(), "addr": addr, "gstin": str(gstin).strip().upper(), "state": state, "tax": tax}
     kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False))
 
 def bill_numbers(skip_lr=None, rows=None):
@@ -1270,7 +1322,7 @@ def save_bill(d, b, auto=False):
         lr_save(nd)
         bill_party_save(b["buyer"], b.get("buyer_addr", ""), b.get("buyer_gstin", ""), b.get("buyer_state", ""), b.get("tax", "NONE"))
         if not b.get("ship_same", True):
-            old = bill_parties().get(str(b.get("shipto", "")).strip().upper(), {})
+            old = bill_parties().get(_pkey(b.get("shipto", "")), {})
             bill_party_save(b.get("shipto", ""), b.get("ship_addr", ""), b.get("ship_gstin", ""), b.get("ship_state", ""), old.get("tax", "NONE"))
         ss["bmsg"] = ("success", f"Bill {b['inv_no']} (LR {d['lr_no']}) save ho gaya.")
         return True
@@ -1294,7 +1346,7 @@ def bill_from_form_cb(d):
 def _fill_party(prefix):
     """Party ka naam badla to uske yaad rakhe hue address/GSTIN/tax bhar do."""
     ss = st.session_state
-    nm = str(ss.get(f"b_{prefix}", "")).strip().upper()
+    nm = _pkey(ss.get(f"b_{prefix}", ""))
     p = bill_parties().get(nm)
     if p:
         ss[f"b_{prefix}_addr"] = p.get("addr", ""); ss[f"b_{prefix}_gstin"] = p.get("gstin", "")
@@ -1302,6 +1354,16 @@ def _fill_party(prefix):
             ss[f"b_{prefix}_state"] = p["state"]
         if prefix == "buyer" and p.get("tax"):
             ss["b_tax"] = tax_mode(p["tax"])
+
+def _lr_gst_into(prefix, gstin):
+    """LR mein bhara GSTIN bill mein lagao (state bhi usi se)."""
+    g = str(gstin or "").strip().upper()
+    if g:
+        ss = st.session_state
+        ss[f"b_{prefix}_gstin"] = g
+        code = state_of(g)[0]
+        if code in GST_STATES:
+            ss[f"b_{prefix}_state"] = code
 
 def _bill_to_cb(d):
     ss = st.session_state
@@ -1311,6 +1373,8 @@ def _bill_to_cb(d):
     elif ch == "Consignee":
         ss["b_buyer"] = d.get("consignee", "")
     _fill_party("buyer")
+    if ch in ("Consignor", "Consignee"):
+        _lr_gst_into("buyer", d.get(ch.lower() + "_gst"))
 
 def _load_bill_state(d):
     ss = st.session_state
@@ -1333,13 +1397,16 @@ def _load_bill_state(d):
         ss[f"b_{pre}_gstin"] = str(b.get(f"{src}_gstin", "") or "")
         ss[f"b_{pre}_state"] = b.get(f"{src}_state") if b.get(f"{src}_state") in GST_STATES else comp
     ss["b_tax"] = tax_mode(b.get("tax"))
-    if not d.get("bill"):   # naya bill: party master se details
+    if not d.get("bill"):   # naya bill: party master se details, GSTIN LR se
         _fill_party("buyer")
-        p = bill_parties().get(str(ss["b_shipto"]).strip().upper())
+        if ss["b_bill_to"] in ("Consignor", "Consignee"):
+            _lr_gst_into("buyer", d.get(ss["b_bill_to"].lower() + "_gst"))
+        p = bill_parties().get(_pkey(ss["b_shipto"]))
         if p:
             ss["b_ship_addr"] = p.get("addr", ""); ss["b_ship_gstin"] = p.get("gstin", "")
             if p.get("state") in GST_STATES:
                 ss["b_ship_state"] = p["state"]
+        _lr_gst_into("ship", d.get("consignee_gst"))
     ss["b_for"] = d["lr_no"]
 
 def _gst_state_cb(prefix):
@@ -1586,8 +1653,14 @@ if page == "Naya LR":
     if _no and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no:
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
-    st.text_input("Consignor", key="f_consignor")
-    st.text_input("Consignee", key="f_consignee")
+    for who, gk in (("consignor", "f_cnor_gst"), ("consignee", "f_cnee_gst")):
+        n1, n2 = st.columns([2, 1])
+        n1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,))
+        n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
+                      placeholder="ek baar daalne par yaad rahega")
+        g = str(st.session_state.get(gk, "")).strip()
+        if g and not GSTIN_RE.match(g):
+            n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
     c1, c2 = st.columns(2)
     c1.text_input("From", key="f_frm"); c2.text_input("To", key="f_to")
     st.text_input("Truck No.", key="f_truck")
@@ -1624,6 +1697,8 @@ if page == "Naya LR":
     d["weight"], d["wunit"] = parse_wt(st.session_state["f_weight"])
     d["cweight"] = ""; d["cunit"] = d["wunit"]
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
+    d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
+    d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
     b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
     b1.button("💾 Update LR" if editing else "💾 Save LR", use_container_width=True, on_click=save_current, args=(d,))
