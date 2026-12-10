@@ -1127,6 +1127,7 @@ def make_bill_pdf(d, b):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(W, H))
     c.setTitle(f"Invoice {b.get('inv_no', '')}")
+    c.setFillColorRGB(1.0, 0.925, 0.945); c.rect(0, 0, W, H, stroke=0, fill=1)   # halka gulabi (light pink) kaagaz
     Y = lambda y: H - y
     def T(x, y, s, sz=7, f="Helvetica", al="l", maxw=None):
         s = str(s or "")
@@ -1195,7 +1196,7 @@ def make_bill_pdf(d, b):
     party(209, "Buyer (Bill to)", b.get("buyer"), b.get("buyer_addr"), b.get("buyer_gstin"), b.get("buyer_state"))
 
     # --- right grid ---
-    L(XM, TOP, XM, 267)
+    L(XM, TOP, XM, 301)   # QR wala khana item table tak
     rows = [("Invoice No.", b.get("inv_no"), "Dated", fmt_d(b.get("inv_date"))),
             ("Delivery Note", b.get("dn"), "", ""),
             ("Reference No. & Date.", b.get("ref"), "Other References", b.get("other")),
@@ -1213,19 +1214,21 @@ def make_bill_pdf(d, b):
     L(XC, TOP, XC, y0)
     rate, igst, taxable, tax, grand = tax_calc(b)
     upi = cfg("UPI_ID").strip()
+    QS = 84.0   # Motor Vehicle No. ke neeche wale khane mein: Bill ka QR (aur UPI ho to Scan & Pay)
     if upi:
         import urllib.parse as _u
-        T(XM + 2, 200, "Scan & Pay", 7, "Helvetica-Bold")
+        T(XM + 6 + QS / 2, 195, "Scan & Pay", 7, "Helvetica-Bold", "c")
         try:
             pay = f"upi://pay?pa={upi}&pn={_u.quote(COMPANY)}&am={grand:.2f}&cu=INR&tn={_u.quote('Invoice ' + str(b.get('inv_no', '')))}"
-            mat = qr_matrix(pay); nq = len(mat); qs = 54.0; cq = qs / nq; qx, qy = XM + 10, 206
-            c.setFillColorRGB(0, 0, 0)
-            for r_, row_ in enumerate(mat):
-                for k_, v_ in enumerate(row_):
-                    if v_:
-                        c.rect(qx + k_ * cq, Y(qy + (r_ + 1) * cq), cq + 0.1, cq + 0.1, stroke=0, fill=1)
+            _draw_qr(c, pay, XM + 6, 199, QS, H)
         except Exception:
             pass
+    try:
+        bx = X1 - QS - 8 if upi else XM + (X1 - XM - QS) / 2
+        T(bx + QS / 2, 195, "Bill QR", 7, "Helvetica-Bold", "c")
+        _draw_qr(c, bill_qr_payload(d, b), bx, 199, QS, H)
+    except Exception:
+        pass
 
     # --- items table ---
     CX = [X0, 16, 43, 421, 461, 501, X1]
@@ -1313,6 +1316,63 @@ def make_bill_pdf(d, b):
     T(X1 - 24, 775, "Authorised Signatory", 7, al="r")
     c.save()
     return buf.getvalue()
+
+# ---- Bill ka QR: scan karne par yahi bill khulta hai (LR wale QR jaisa) ----
+_BF = ["inv_no", "inv_date", "buyer", "buyer_addr", "buyer_gstin", "buyer_state", "ship_same", "shipto", "ship_addr",
+       "ship_gstin", "ship_state", "dn", "dn_date", "disp_doc", "through", "dest", "vehicle", "ref", "order", "other",
+       "lading", "descr", "hsn", "qty", "amount", "tax", "sign"]
+
+def bill_token(d, b, addr_max=None):
+    vals = []
+    for k in _BF:
+        v = b.get(k, "")
+        if k in ("ship_same", "sign"):
+            v = "1" if v in (True, "1", None) or (k == "ship_same" and v == "") else "0"
+        v = _clean(v)
+        if addr_max and k in ("buyer_addr", "ship_addr"):
+            v = v[:addr_max]
+        vals.append(v)
+    raw = ("\x1f".join([_clean(d.get("lr_no", ""))] + vals)).encode("utf-8")
+    co = zlib.compressobj(9, zlib.DEFLATED, -15)
+    comp = co.compress(raw) + co.flush()
+    sig = hmac.new(_qr_secret() + b"/bill", comp, hashlib.sha256).digest()[:6]
+    return base64.urlsafe_b64encode(sig + comp).decode().rstrip("=")
+
+def bill_from_token(tok):
+    raw = base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4))
+    sig, comp = raw[:6], raw[6:]
+    if not hmac.compare_digest(sig, hmac.new(_qr_secret() + b"/bill", comp, hashlib.sha256).digest()[:6]):
+        raise ValueError("signature galat")
+    p = zlib.decompressobj(-15).decompress(comp, 20000).decode("utf-8").split("\x1f")
+    d = {"lr_no": p[0]}
+    b = {k: (p[i + 1] if i + 1 < len(p) else "") for i, k in enumerate(_BF)}
+    b["ship_same"] = b["ship_same"] != "0"; b["sign"] = b["sign"] != "0"
+    return d, b
+
+def bill_qr_payload(d, b):
+    """APP_URL ho to bill kholne ka link, warna bill ki details ka text."""
+    base = str(cfg("APP_URL")).strip().rstrip("/")
+    if base:
+        if not base.startswith("http"):
+            base = "https://" + base
+        url = base + "/?bill=" + bill_token(d, b)
+        if len(url) > 420:   # QR chhota aur aasaani se scan hone layak rahe
+            url = base + "/?bill=" + bill_token(d, b, addr_max=60)
+        return url
+    rate, igst, taxable, tax, grand = tax_calc(b)
+    rows = [("Invoice", b.get("inv_no")), ("Date", fmt_d(b.get("inv_date"))), ("Party", b.get("buyer")),
+            ("GSTIN", b.get("buyer_gstin")), ("LR", d.get("lr_no")), ("Truck", b.get("vehicle")),
+            ("Amount", "Rs " + inr(grand)), ("From", cfg("COMPANY_NAME"))]
+    return "\n".join(f"{k}: {v}" for k, v in rows if v)
+
+def _draw_qr(c, text, x, ytop, size, H):
+    mat = qr_matrix(text); n = len(mat); cq = size / n
+    c.setFillColorRGB(1, 1, 1); c.rect(x - 2, H - ytop - size - 2, size + 4, size + 4, stroke=0, fill=1)   # safed patti taaki scan ho
+    c.setFillColorRGB(0, 0, 0)
+    for r_, row_ in enumerate(mat):
+        for k_, v_ in enumerate(row_):
+            if v_:
+                c.rect(x + k_ * cq, H - (ytop + (r_ + 1) * cq), cq + 0.1, cq + 0.1, stroke=0, fill=1)
 
 def bill_pdf_name(d, b):
     s = re.sub(r"[^A-Za-z0-9 ._-]+", " ", f"Bill {b.get('inv_no', '')} {b.get('buyer', '')} LR {d.get('lr_no', '')}")
@@ -1606,6 +1666,22 @@ def login_gate():
                     ss["auth"] = True; st.rerun()
                 else:
                     st.error("Password galat hai.")
+    st.stop()
+
+# ---------- Bill QR viewer: QR scan karne par bill khulta hai ----------
+if "bill" in st.query_params:
+    try:
+        _d, _b = bill_from_token(str(st.query_params["bill"]))
+        st.title("🧾 " + (cfg("COMPANY_NAME") or "Invoice"))
+        st.subheader(f"Invoice No: {_b['inv_no']}  |  LR: {_d['lr_no']}")
+        _pdf = make_bill_pdf(_d, _b)
+        _png = pdf_to_png(_pdf)
+        if _png:
+            st.image(_png, use_container_width=True)
+        st.download_button("📄 Bill PDF download karein", _pdf, file_name=bill_pdf_name(_d, _b), mime="application/pdf",
+                           use_container_width=True, type="primary")
+    except Exception:
+        st.error("Ye bill link sahi nahi hai ya badal diya gaya hai. Nayi QR scan karein.")
     st.stop()
 
 login_gate()
