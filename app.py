@@ -432,6 +432,7 @@ def lr_token(d, descr_max=None):
         ds = _clean(it["descr"])
         rows.append("\x1f".join([_clean(it["packages"]), _clean(it["packing"]), ds[:descr_max] if descr_max else ds]))
     head = "\x1f".join(_clean(d.get(k, "")) for k in _F) + "\x1f" + ("1" if d.get("sign", True) else "0") + "\x1f" + _clean(d.get("wunit") or "KG") + "\x1f" + _clean(d.get("cunit") or "KG")
+    head += "\x1f" + _clean(d.get("consignor_gst", "")) + "\x1f" + _clean(d.get("consignee_gst", ""))   # purane QR mein ye nahi the - koi dikkat nahi
     raw = (head + "\x1d" + "\x1e".join(rows)).encode("utf-8")
     co = zlib.compressobj(9, zlib.DEFLATED, -15)
     comp = co.compress(raw) + co.flush()
@@ -451,6 +452,8 @@ def lr_from_token(tok):
     d["sign"] = (p[len(_F)] != "0") if len(p) > len(_F) else True
     d["wunit"] = p[len(_F) + 1] if len(p) > len(_F) + 1 and p[len(_F) + 1] else "KG"
     d["cunit"] = p[len(_F) + 2] if len(p) > len(_F) + 2 and p[len(_F) + 2] else "KG"
+    d["consignor_gst"] = p[len(_F) + 3] if len(p) > len(_F) + 3 else ""
+    d["consignee_gst"] = p[len(_F) + 4] if len(p) > len(_F) + 4 else ""
     items = []
     for r in rest.split("\x1e") if rest else []:
         q = (r.split("\x1f") + ["", "", ""])[:3]
@@ -649,8 +652,11 @@ def make_pdf(d):
     T(8, 468, "Consignor", 9.5); T(8, 531, "Consignee", 9.5)
     for y in (469, 497, 534):
         L(118, y, 755, y, 0.5, [1, 2])
-    T(125, 462, d["consignor"], 13, "Helvetica-Bold", INK, maxw=620)
-    T(125, 528, d["consignee"], 13, "Helvetica-Bold", INK, maxw=620)
+    for y_, who in ((462, "consignor"), (528, "consignee")):   # naam, aur GSTIN usi line par daayein
+        g_ = str(d.get(who + "_gst", "") or "").strip().upper()
+        T(125, y_, d[who], 13, "Helvetica-Bold", INK, maxw=420 if g_ else 620)
+        if g_:
+            T(752, y_, "GSTIN: " + g_, 11, "Helvetica-Bold", INK, "r", maxw=190)
     # truck / from / to
     for y1, y2, lab, val in [(415, 460, "Truck No. :", d["truck"]), (460, 505, "From", d["frm"]), (505, 543, "To :", d["to"])]:
         R(765, y1, 1108, y2)
