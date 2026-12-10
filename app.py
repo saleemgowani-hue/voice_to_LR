@@ -1127,7 +1127,7 @@ def make_bill_pdf(d, b):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(W, H))
     c.setTitle(f"Invoice {b.get('inv_no', '')}")
-    c.setFillColorRGB(1.0, 0.925, 0.945); c.rect(0, 0, W, H, stroke=0, fill=1)   # halka gulabi (light pink) kaagaz
+    c.setFillColorRGB(0.97, 0.72, 0.80); c.rect(0, 0, W, H, stroke=0, fill=1)   # gehra gulabi (dark pink) kaagaz
     Y = lambda y: H - y
     def T(x, y, s, sz=7, f="Helvetica", al="l", maxw=None):
         s = str(s or "")
@@ -1213,18 +1213,9 @@ def make_bill_pdf(d, b):
         y0 += h
     L(XC, TOP, XC, y0)
     rate, igst, taxable, tax, grand = tax_calc(b)
-    upi = cfg("UPI_ID").strip()
-    QS = 84.0   # Motor Vehicle No. ke neeche wale khane mein: Bill ka QR (aur UPI ho to Scan & Pay)
-    if upi:
-        import urllib.parse as _u
-        T(XM + 6 + QS / 2, 195, "Scan & Pay", 7, "Helvetica-Bold", "c")
-        try:
-            pay = f"upi://pay?pa={upi}&pn={_u.quote(COMPANY)}&am={grand:.2f}&cu=INR&tn={_u.quote('Invoice ' + str(b.get('inv_no', '')))}"
-            _draw_qr(c, pay, XM + 6, 199, QS, H)
-        except Exception:
-            pass
+    QS = 84.0   # Motor Vehicle No. ke neeche wale khane mein sirf Bill ka QR
     try:
-        bx = X1 - QS - 8 if upi else XM + (X1 - XM - QS) / 2
+        bx = XM + (X1 - XM - QS) / 2
         T(bx + QS / 2, 195, "Bill QR", 7, "Helvetica-Bold", "c")
         _draw_qr(c, bill_qr_payload(d, b), bx, 199, QS, H)
     except Exception:
@@ -1564,8 +1555,6 @@ def bill_page():
     if b["tax"] != "NONE":
         msg += f"  |  {'IGST' if igst else 'CGST+SGST'} {rate:g}%: Rs {inr(tax)}" + ("  (RCM - total mein nahi juda)" if b["tax"].startswith("RCM") else "")
     st.write(msg + f"  |  **Bill Total: Rs {inr(grand)}**")
-    if not cfg("UPI_ID"):
-        st.caption("Bill par 'Scan & Pay' QR chahiye to Company Details mein UPI ID daalein.")
 
     pdf = make_bill_pdf(d, b)
     k1, k2 = st.columns(2)
@@ -1878,8 +1867,7 @@ if page == "Company Details":
               ("APP_URL", "App ka online link (QR scan par LR isi se khulega, jaise https://xxxx.streamlit.app)", ""), ("LR_PREFIX", "LR number ka prefix (jaise JB)", "LR"),
               ("WA_TO", "WhatsApp number jis par LR PDF jaana hai (country code ke saath)", "918085848888"),
               ("BILL_PREFIX", "Bill number ka prefix (jaise JBC26-27/)", "INV/"),
-              ("BILL_START", "Pehla bill number (is software se banne wala, jaise 286)", "1"),
-              ("UPI_ID", "UPI ID - bill par 'Scan & Pay' QR ke liye (jaise name@okhdfcbank, khaali = QR nahi)", "")]
+              ("BILL_START", "Pehla bill number (is software se banne wala, jaise 286)", "1")]
     with st.form("company"):
         vals = {k: st.text_input(lab, value=cfg(k, dflt), key="cfg_" + k) for k, lab, dflt in FIELDS}
         logo = st.file_uploader("Logo (png/jpg) - LR ke upar-baayen kone mein lagega", type=["png", "jpg", "jpeg"])
