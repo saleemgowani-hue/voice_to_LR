@@ -1,0 +1,26 @@
+name: Keep Voice LR App Awake
+
+on:
+  schedule:
+    # Har 4 ghante (UTC). GitHub kabhi-kabhi 10-30 min late chalata hai.
+    - cron: "0 */4 * * *"
+  workflow_dispatch: # GitHub par Actions > "Run workflow" button se haath se bhi chala sakte hain
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Visit app
+        run: python keep_awake.py
