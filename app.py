@@ -435,6 +435,44 @@ def pdf_name(d):
         ds = ""
     return " ".join(x for x in (clean(d.get("consignor"), 50), clean(d.get("lr_no"), 20), ds) if x) + ".pdf"
 
+def print_button(pdf_bytes, label="🖨️ Print", key="p"):
+    """Button dabate hi browser ka Print dialog khulta hai (PDF chhupi frame mein load hoti hai).
+    Mobile par PDF naye tab mein khulti hai, wahan se Share > Print karein."""
+    import streamlit.components.v1 as components
+    b64 = base64.b64encode(pdf_bytes).decode()
+    components.html(f"""
+<style>
+ body{{margin:0;font-family:"Source Sans Pro",sans-serif}}
+ button{{width:100%;height:40px;border-radius:8px;border:1px solid rgba(49,51,63,.25);background:#fff;
+   font-size:15px;cursor:pointer;color:#31333F}}
+ button:hover{{border-color:#ff4b4b;color:#ff4b4b}}
+</style>
+<button id="b">{label}</button>
+<script>
+const b64 = "{b64}";
+function blobUrl(){{
+  const bin = atob(b64); const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([arr], {{type: "application/pdf"}}));
+}}
+document.getElementById("b").onclick = function(){{
+  const url = blobUrl();
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {{ window.open(url, "_blank"); return; }}
+  let f = document.getElementById("pf");
+  if (f) f.remove();
+  f = document.createElement("iframe");
+  f.id = "pf"; f.style.position = "fixed"; f.style.width = "1px"; f.style.height = "1px";
+  f.style.border = "0"; f.style.opacity = "0"; f.src = url;
+  f.onload = function(){{
+    setTimeout(function(){{
+      try {{ f.contentWindow.focus(); f.contentWindow.print(); }}
+      catch (e) {{ window.open(url, "_blank"); }}
+    }}, 300);
+  }};
+  document.body.appendChild(f);
+}};
+</script>""", height=44)
+
 def pdf_to_png(pdf_bytes):
     try:
         try:
@@ -1392,6 +1430,9 @@ def bill_page():
     k1.button("💾 Bill save karein", use_container_width=True, on_click=save_bill, args=(d, b))
     k2.download_button("🧾 Bill PDF (save bhi hoga)", pdf, file_name=bill_pdf_name(d, b), mime="application/pdf",
                        use_container_width=True, type="primary", on_click=save_bill, args=(d, b, True))
+    print_button(pdf, "🖨️ Bill Print karein", "pbill")
+    if not (d.get("bill") or {}).get("inv_no"):
+        st.caption("Dhyan dein: Print karne se bill save nahi hota. '💾 Bill save karein' bhi dabayein.")
     if "bmsg" in ss:
         kind, txt = ss.pop("bmsg")
         getattr(st, kind)(txt)
@@ -1602,6 +1643,9 @@ if page == "Naya LR":
         b3.download_button("🔳 QR (PNG)", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
     except Exception as e:
         b3.caption(f"QR nahi bana: {e}")
+    print_button(pdf, "🖨️ LR Print karein", "plr")
+    if _norm_no(d.get("lr_no")) not in lr_numbers():
+        st.caption("Dhyan dein: Print karne se LR save nahi hota. Save ke liye '💾 Save LR' dabayein ya PDF download karein.")
     if "msg2" in st.session_state:
         kind, txt = st.session_state.pop("msg2")
         getattr(st, kind)(txt)
@@ -1640,6 +1684,18 @@ if page == "Saved LR":
                       on_click=edit_lr_cb, args=(shown[idx],))
             e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
                       on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
+            p1, p2 = st.columns(2)
+            with p1:
+                try:
+                    print_button(make_pdf(shown[idx]), f"🖨️ LR {shown[idx]['lr_no']} Print", "slr")
+                except Exception as e:
+                    st.caption(f"LR print nahi bana: {e}")
+            with p2:
+                if shown[idx].get("bill"):
+                    try:
+                        print_button(make_bill_pdf(shown[idx], shown[idx]["bill"]), f"🖨️ Bill {shown[idx]['bill'].get('inv_no', '')} Print", "sbill")
+                    except Exception as e:
+                        st.caption(f"Bill print nahi bana: {e}")
         else:
             st.warning("Koi LR nahi mila.")
         st.download_button("⬇️ Excel/CSV", df.to_csv(index=False).encode("utf-8-sig"), "lr_list.csv", "text/csv")
