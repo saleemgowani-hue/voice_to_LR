@@ -898,13 +898,15 @@ GST_STATES = {"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
     "24": "Gujarat", "26": "Dadra & Nagar Haveli and Daman & Diu", "27": "Maharashtra", "29": "Karnataka", "30": "Goa",
     "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman & Nicobar Islands",
     "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh", "97": "Other Territory"}
-TAX_OPTS = {
-    "NONE": "Tax nahi dikhana (Jindal wale bill jaisa)",
-    "RCM5": "RCM 5% - tax dikhe, total mein na jude (R.R. Ispat wale bill jaisa)",
-    "FCM5": "GST 5% - total mein jude",
-    "FCM12": "GST 12% - total mein jude",
-    "FCM18": "GST 18% - total mein jude",
+TAX_OPTS = {   # GST: RCM 5% ki table dikhe (total mein nahi judta) | Non GST: tax ka kuch nahi chhapta
+    "RCM5": "GST (RCM 5%)",
+    "NONE": "Non GST",
 }
+
+def tax_mode(v):
+    """Purane bill/party mein 5%/12%/18% wala option tha - ab GST matlab RCM 5%."""
+    v = str(v or "")
+    return "RCM5" if v.startswith(("RCM", "FCM")) else "NONE"
 TAX_RATE = {"NONE": 0, "RCM5": 5, "FCM5": 5, "FCM12": 12, "FCM18": 18}
 
 def state_of(gstin, fallback=""):
@@ -951,7 +953,7 @@ def amount_words(x):
 
 def tax_calc(b):
     """(rate, igst?, taxable, half/igst amount, total tax, grand total)"""
-    mode = b.get("tax", "NONE"); rate = TAX_RATE.get(mode, 0)
+    mode = tax_mode(b.get("tax")); rate = TAX_RATE.get(mode, 0)
     taxable = num(b.get("amount"))
     comp = state_of(cfg("GSTIN"), "22")[0] or "22"
     buyer = b.get("buyer_state") or comp
@@ -1182,7 +1184,7 @@ def make_bill_pdf(d, b):
     T(CX[4] + 3, 349, b.get("qty"), 8, "Helvetica-Bold", maxw=37)
     T(X1 - 4, 349, inr(taxable), 8.5, "Helvetica-Bold", "r")
     L(CX[2], ly - 4, X1, ly - 4)
-    mode = b.get("tax", "NONE")
+    mode = tax_mode(b.get("tax"))
     if mode.startswith("FCM"):
         ty = max(ly + 12, 380)
         parts = [(f"IGST @ {rate:g}%", tax)] if igst else [(f"CGST @ {rate / 2:g}%", round(tax / 2, 2)), (f"SGST @ {rate / 2:g}%", round(tax - round(tax / 2, 2), 2))]
@@ -1298,8 +1300,8 @@ def _fill_party(prefix):
         ss[f"b_{prefix}_addr"] = p.get("addr", ""); ss[f"b_{prefix}_gstin"] = p.get("gstin", "")
         if p.get("state") in GST_STATES:
             ss[f"b_{prefix}_state"] = p["state"]
-        if prefix == "buyer" and p.get("tax") in TAX_OPTS:
-            ss["b_tax"] = p["tax"]
+        if prefix == "buyer" and p.get("tax"):
+            ss["b_tax"] = tax_mode(p["tax"])
 
 def _bill_to_cb(d):
     ss = st.session_state
@@ -1330,7 +1332,7 @@ def _load_bill_state(d):
         ss[f"b_{pre}_addr"] = str(b.get(f"{src}_addr", "") or "")
         ss[f"b_{pre}_gstin"] = str(b.get(f"{src}_gstin", "") or "")
         ss[f"b_{pre}_state"] = b.get(f"{src}_state") if b.get(f"{src}_state") in GST_STATES else comp
-    ss["b_tax"] = b.get("tax") if b.get("tax") in TAX_OPTS else "NONE"
+    ss["b_tax"] = tax_mode(b.get("tax"))
     if not d.get("bill"):   # naya bill: party master se details
         _fill_party("buyer")
         p = bill_parties().get(str(ss["b_shipto"]).strip().upper())
@@ -1401,7 +1403,8 @@ def bill_page():
     st.text_area("Description", key="b_descr", height=68)
     h1, h2, h3 = st.columns(3)
     h1.text_input("HSN/SAC", key="b_hsn"); h2.text_input("Quantity", key="b_qty"); h3.text_input("Amount Rs.", key="b_amount")
-    st.selectbox("GST", list(TAX_OPTS), key="b_tax", format_func=lambda k: TAX_OPTS[k])
+    st.radio("GST", list(TAX_OPTS), key="b_tax", format_func=lambda k: TAX_OPTS[k], horizontal=True,
+             help="GST: bill par RCM 5% ki tax table chhapegi (total mein nahi judta). Non GST: tax ka kuch nahi chhapega.")
 
     with st.expander("Dispatch details (LR se apne aap bhare hain)"):
         e1, e2 = st.columns(2)
