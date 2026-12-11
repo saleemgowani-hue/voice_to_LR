@@ -6,3 +6,4 @@ reportlab
 pandas
 requests
 pymupdf
+openpyxl
