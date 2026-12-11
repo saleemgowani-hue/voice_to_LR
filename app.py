@@ -616,129 +616,137 @@ def make_pdf(d):
         for ln in simpleSplit(text, "Helvetica", sz, width * K):
             T(x, y, ln, sz); y += step
 
-    c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)   # safed LR
-    # header
-    T(16, 82, "GSTIN -: " + GSTIN, 13.5, "Helvetica-Bold")
-    T(570, 80, f"All Subject to {JURIS} Jurisdiction", 8, "Helvetica-Bold", al="c")
-    L(455, 84, 685, 84, 0.6)
-    for i, m in enumerate(MOBILES[:3]):
-        T(1100, 70 + i * 23, ("Mob.: " if i == 0 else "") + m, 14, "Helvetica-Bold", (0, 0, 0), "r")
-    if os.path.exists(LOGO):
-        c.drawImage(ImageReader(LOGO), X(14), Y(223), 140 * K, 134 * K, preserveAspectRatio=True, anchor="c", mask="auto")
-    T(570, 133, COMPANY, 40, "Helvetica-Bold", RED, "c", maxw=700)
-    T(570, 177, TAGLINE, 11, "Helvetica-Bold", al="c", maxw=760)
-    T(570, 200, ADDRESS, 10, "Helvetica-Bold", al="c", maxw=760)
-    if EMAIL:
-        T(570, 218, "E-Mail:-" + EMAIL, 10, "Helvetica-Bold", al="c")
-    L(0, 226, 1105, 226, 1.2)
-    # caution / insurance / notice
-    T(190, 250, "CAUTION", 9, "Helvetica-Bold", al="c")
-    para(10, 268, "This Consignment Will not be detained diverted re-routed re- booked without Consignee Bank's written Permssion. will be delivered at the destination", 6.5, 375, 10)
-    T(575, 246, "AT OWNER'S RISK", 9, "Helvetica-Bold", al="c")
-    R(396, 255, 752, 418)
-    T(575, 277, "INSURANCE", 9.5, "Helvetica-Bold", al="c")
-    for y, t in [(298, "The Customer has stated that"), (320, "He has not Insured the Consignment      OR"),
-                 (342, "He has insured the Consignment"), (364, "Company ............................................................"),
-                 (386, "Policy No. ......................................  Date ................"), (408, "Risk .......................................................................")]:
-        T(404, y, t, 8)
-    R(758, 265, 1105, 413)
-    T(932, 288, "NOTICE", 9, "Helvetica-Bold", al="c")
-    para(764, 302, "The Consignment Covered by this set of special Lorry Receipt from Shall be Stored at the Destination Under the Control of the Transport Operator and shall be delivered to or to the order of the Consignee Bank whole name is mentioned in the Lorry Receipt. It will under no circumstance be delivered to any one without the written authority from the Consignee Bank or its orderendorsed on the consignee copy or on a seperate latter of authority", 6, 336, 11)
-    # consignment note box
-    R(8, 310, 387, 425); L(8, 358, 387, 358)
-    T(200, 342, "CONSIGNMENT NOTE", 10.5, al="c")
-    T(22, 398, "No.", 9); T(52, 398, d["lr_no"], 12, "Helvetica-Bold", INK, maxw=135)
-    T(200, 398, "DATE :", 9)
-    try:
-        dd = dt.date.fromisoformat(d["date"]).strftime("%d-%m-%Y")
-    except ValueError:
-        dd = d["date"]
-    T(255, 398, dd, 12, "Helvetica-Bold", INK)
-    # consignor / consignee
-    T(8, 468, "Consignor", 9.5); T(8, 531, "Consignee", 9.5)
-    for y in (469, 497, 534):
-        L(118, y, 755, y, 0.5, [1, 2])
-    for y_, who in ((462, "consignor"), (528, "consignee")):   # naam, aur GSTIN usi line par daayein
-        g_ = str(d.get(who + "_gst", "") or "").strip().upper()
-        mw_ = 420 if g_ else 620
-        if who == "consignor":
-            # Consignor ki 2 dotted line hain: naam lamba ho to dusri line par bhi jaaye
-            nm_ = re.sub(r"\s+", " ", str(d[who] or "")).strip()
-            sz_ = 13
-            lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K) if nm_ else []
-            while len(lines_) > 2 and sz_ > 9:
-                sz_ -= 0.5
-                lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K)
-            if len(lines_) > 2:
-                lines_ = [lines_[0], " ".join(lines_[1:])]
-            for k_, ln_ in enumerate(lines_[:2]):
-                T(125, y_ + 30 * k_, ln_, sz_, "Helvetica-Bold", INK, maxw=mw_ if k_ == 0 else 620)
-        else:
-            T(125, y_, d[who], 13, "Helvetica-Bold", INK, maxw=mw_)
-        if g_:
-            T(752, y_, "GSTIN: " + g_, 11, "Helvetica-Bold", INK, "r", maxw=190)
-    # truck / from / to
-    for y1, y2, lab, val in [(415, 460, "Truck No. :", d["truck"]), (460, 505, "From", d["frm"]), (505, 543, "To :", d["to"])]:
-        R(765, y1, 1108, y2)
-        T(775, y2 - 17, lab, 9.5, "Helvetica-Bold")
-        T(865, y2 - 17, val, 13, "Helvetica-Bold", INK, maxw=235)
-    # table
-    R(3, 557, 1122, 880)
-    for x in (98, 200, 625, 812):
-        L(x, 557, x, 880)
-    L(718, 585, 718, 828); L(625, 828, 812, 828); L(938, 557, 938, 880); L(1083, 557, 1083, 880)
-    L(3, 636, 812, 636); L(625, 585, 1122, 585)
-    T(50, 612, "Packages", 8.5, "Helvetica-Bold", al="c"); T(149, 604, "Method", 8.5, "Helvetica-Bold", al="c"); T(149, 620, "of Packing", 8.5, "Helvetica-Bold", al="c")
-    T(412, 598, "DESCRIPTION (said to contain)", 9.5, "Helvetica-Bold", al="c")
-    T(718, 574, "WEIGHT", 9, "Helvetica-Bold", al="c"); T(671, 607, "Actual", 8.5, al="c"); T(765, 607, "Charged", 8.5, al="c")
-    T(1010, 577, "Rs.", 10, "Helvetica-Bold", al="c"); T(1102, 577, "Ps.", 10, "Helvetica-Bold", al="c")
-    freight, adv = num(d["freight"]), num(d["advance"])
-    total = freight
-    rows = [(585, 666, "Freight", d["freight"]), (666, 747, "Advance", d["advance"]),
-            (747, 828, "Balance", f"{total - adv:g}" if (total or adv) else ""), (828, 880, "Total", f"{total:g}" if total else "")]
-    for y1, y2, lab, val in rows:
-        L(812, y2, 1122, y2) if y2 < 880 else None
-        T(820, (y1 + y2) / 2 + 5, lab, 10)
-        T(1074, (y1 + y2) / 2 + 6, val, 12, "Helvetica-Bold", INK, "r", maxw=130)
-    # body values (multiple items)
-    items = d.get("items")
-    if items is None:
-        items = [{"packages": d.get("packages", ""), "packing": d.get("packing", ""), "descr": d.get("descr", "")}]
-    n = max(len(items), 1)
-    step = min(34, 190 / n)
-    y = 668
-    for it in items:
-        lines = [it["descr"]]
-        if n <= 4:
-            lines = simpleSplit(it["descr"], "Helvetica-Bold", 13, 405 * K)[:2] or [""]
-        T(50, y, it["packages"], 13, "Helvetica-Bold", INK, "c", maxw=85)
-        T(104, y, it["packing"], 11.5, "Helvetica-Bold", INK, maxw=90)
-        for k, ln in enumerate(lines):
-            T(212, y + k * 19, ln, 13 if n <= 6 else 11.5, "Helvetica-Bold", INK, maxw=405)
-        y += max(step, 19 * len(lines) + 8)
-    T(671, 668, wtxt(d, "weight"), 12, "Helvetica-Bold", INK, "c", maxw=86)
-    T(765, 668, wtxt(d, "cweight"), 12, "Helvetica-Bold", INK, "c", maxw=86)
-    T(718, 866, d["ftype"], 25, "Helvetica-Bold", INK, "c", maxw=170)   # TBB / To Pay / Paid: Weight ke dono column ke beech, sabse niche
-    # footer
-    # Invoice aur Value: label ke saamne chhota box, dono upar-neeche
-    T(5, 914, "Invoice", 9.5); R(62, 892, 330, 926)
-    T(70, 914, d.get("invoice", ""), 12, "Helvetica-Bold", INK, maxw=252)
-    T(5, 958, "Value", 9.5); R(62, 936, 330, 970)
-    T(70, 958, d["value"], 12, "Helvetica-Bold", INK, maxw=252)
-    try:    # QR code (LR details)
-        mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 465, 893
-        c.setFillColorRGB(0, 0, 0)
-        for r_, row_ in enumerate(mat):
-            for k_, v_ in enumerate(row_):
-                if v_:
-                    c.rect(X(qx + k_ * cq), Y(qy + (r_ + 1) * cq), cq * K + 0.15, cq * K + 0.15, stroke=0, fill=1)
-        T(qx + qs / 2, 1016, "Scan to open LR", 7.5, "Helvetica-Bold", (0, 0, 0), "c")
-    except Exception:
-        pass
-    T(640, 968, "Signature of Booking Official ...............................................", 9.5)
-    if d.get("sign", True) and os.path.exists(SIGN):
-        c.drawImage(ImageReader(SIGN), X(805), Y(964), 205 * K, 76 * K, preserveAspectRatio=True, anchor="c", mask="auto")
-    T(5, 1000, "Goods accepted for carriage on the terms and conditions printed overleaf .", 8.5)
+    copies = [x.strip().upper() for x in str(cfg("LR_COPIES", "CONSIGNEE COPY,CONSIGNOR COPY,DRIVER COPY,TRANSPORTER COPY")).split(",") if x.strip()] or [""]
+    for COPY in copies:   # har copy ka alag page: Consignee / Consignor / Driver / Transporter
+        c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)   # safed LR
+        # header
+        T(16, 82, "GSTIN -: " + GSTIN, 13.5, "Helvetica-Bold")
+        T(570, 80, f"All Subject to {JURIS} Jurisdiction", 8, "Helvetica-Bold", al="c")
+        L(455, 84, 685, 84, 0.6)
+        for i, m in enumerate(MOBILES[:3]):
+            T(1100, 70 + i * 23, ("Mob.: " if i == 0 else "") + m, 14, "Helvetica-Bold", (0, 0, 0), "r")
+        if os.path.exists(LOGO):
+            c.drawImage(ImageReader(LOGO), X(14), Y(223), 140 * K, 134 * K, preserveAspectRatio=True, anchor="c", mask="auto")
+        T(570, 133, COMPANY, 40, "Helvetica-Bold", RED, "c", maxw=700)
+        T(570, 177, TAGLINE, 11, "Helvetica-Bold", al="c", maxw=760)
+        T(570, 200, ADDRESS, 10, "Helvetica-Bold", al="c", maxw=760)
+        if EMAIL:
+            T(570, 218, "E-Mail:-" + EMAIL, 10, "Helvetica-Bold", al="c")
+        L(0, 226, 1105, 226, 1.2)
+        # caution / insurance / notice
+        T(190, 250, "CAUTION", 9, "Helvetica-Bold", al="c")
+        para(10, 268, "This Consignment Will not be detained diverted re-routed re- booked without Consignee Bank's written Permssion. will be delivered at the destination", 6.5, 375, 10)
+        T(575, 246, "AT OWNER'S RISK", 9, "Helvetica-Bold", al="c")
+        R(396, 255, 752, 418)
+        T(575, 277, "INSURANCE", 9.5, "Helvetica-Bold", al="c")
+        for y, t in [(298, "The Customer has stated that"), (320, "He has not Insured the Consignment      OR"),
+                     (342, "He has insured the Consignment"), (364, "Company ............................................................"),
+                     (386, "Policy No. ......................................  Date ................"), (408, "Risk .......................................................................")]:
+            T(404, y, t, 8)
+        R(758, 265, 1105, 413)
+        T(932, 288, "NOTICE", 9, "Helvetica-Bold", al="c")
+        para(764, 302, "The Consignment Covered by this set of special Lorry Receipt from Shall be Stored at the Destination Under the Control of the Transport Operator and shall be delivered to or to the order of the Consignee Bank whole name is mentioned in the Lorry Receipt. It will under no circumstance be delivered to any one without the written authority from the Consignee Bank or its orderendorsed on the consignee copy or on a seperate latter of authority", 6, 336, 11)
+        # consignment note box
+        R(8, 310, 387, 425); L(8, 358, 387, 358)
+        T(200, 342, "CONSIGNMENT NOTE", 10.5, al="c")
+        T(22, 398, "No.", 9); T(52, 398, d["lr_no"], 12, "Helvetica-Bold", INK, maxw=135)
+        T(200, 398, "DATE :", 9)
+        try:
+            dd = dt.date.fromisoformat(d["date"]).strftime("%d-%m-%Y")
+        except ValueError:
+            dd = d["date"]
+        T(255, 398, dd, 12, "Helvetica-Bold", INK)
+        # consignor / consignee
+        T(8, 468, "Consignor", 9.5); T(8, 531, "Consignee", 9.5)
+        for y in (469, 497, 534):
+            L(118, y, 755, y, 0.5, [1, 2])
+        for y_, who in ((462, "consignor"), (528, "consignee")):   # naam, aur GSTIN usi line par daayein
+            g_ = str(d.get(who + "_gst", "") or "").strip().upper()
+            mw_ = 420 if g_ else 620
+            if who == "consignor":
+                # Consignor ki 2 dotted line hain: naam lamba ho to dusri line par bhi jaaye
+                nm_ = re.sub(r"\s+", " ", str(d[who] or "")).strip()
+                sz_ = 13
+                lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K) if nm_ else []
+                while len(lines_) > 2 and sz_ > 9:
+                    sz_ -= 0.5
+                    lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K)
+                if len(lines_) > 2:
+                    lines_ = [lines_[0], " ".join(lines_[1:])]
+                for k_, ln_ in enumerate(lines_[:2]):
+                    T(125, y_ + 30 * k_, ln_, sz_, "Helvetica-Bold", INK, maxw=mw_ if k_ == 0 else 620)
+            else:
+                T(125, y_, d[who], 13, "Helvetica-Bold", INK, maxw=mw_)
+            if g_:
+                T(752, y_, "GSTIN: " + g_, 11, "Helvetica-Bold", INK, "r", maxw=190)
+        # truck / from / to
+        for y1, y2, lab, val in [(415, 460, "Truck No. :", d["truck"]), (460, 505, "From", d["frm"]), (505, 543, "To :", d["to"])]:
+            R(765, y1, 1108, y2)
+            T(775, y2 - 17, lab, 9.5, "Helvetica-Bold")
+            T(865, y2 - 17, val, 13, "Helvetica-Bold", INK, maxw=235)
+        # table
+        R(3, 557, 1122, 880)
+        for x in (98, 200, 625, 812):
+            L(x, 557, x, 880)
+        L(718, 585, 718, 828); L(625, 828, 812, 828); L(938, 557, 938, 880); L(1083, 557, 1083, 880)
+        L(3, 636, 812, 636); L(625, 585, 1122, 585)
+        T(50, 612, "Packages", 8.5, "Helvetica-Bold", al="c"); T(149, 604, "Method", 8.5, "Helvetica-Bold", al="c"); T(149, 620, "of Packing", 8.5, "Helvetica-Bold", al="c")
+        T(412, 598, "DESCRIPTION (said to contain)", 9.5, "Helvetica-Bold", al="c")
+        T(718, 574, "WEIGHT", 9, "Helvetica-Bold", al="c"); T(671, 607, "Actual", 8.5, al="c"); T(765, 607, "Charged", 8.5, al="c")
+        T(1010, 577, "Rs.", 10, "Helvetica-Bold", al="c"); T(1102, 577, "Ps.", 10, "Helvetica-Bold", al="c")
+        freight, adv = num(d["freight"]), num(d["advance"])
+        total = freight
+        rows = [(585, 666, "Freight", d["freight"]), (666, 747, "Advance", d["advance"]),
+                (747, 828, "Balance", f"{total - adv:g}" if (total or adv) else ""), (828, 880, "Total", f"{total:g}" if total else "")]
+        for y1, y2, lab, val in rows:
+            L(812, y2, 1122, y2) if y2 < 880 else None
+            T(820, (y1 + y2) / 2 + 5, lab, 10)
+            T(1074, (y1 + y2) / 2 + 6, val, 12, "Helvetica-Bold", INK, "r", maxw=130)
+        # body values (multiple items)
+        items = d.get("items")
+        if items is None:
+            items = [{"packages": d.get("packages", ""), "packing": d.get("packing", ""), "descr": d.get("descr", "")}]
+        n = max(len(items), 1)
+        step = min(34, 190 / n)
+        y = 668
+        for it in items:
+            lines = [it["descr"]]
+            if n <= 4:
+                lines = simpleSplit(it["descr"], "Helvetica-Bold", 13, 405 * K)[:2] or [""]
+            T(50, y, it["packages"], 13, "Helvetica-Bold", INK, "c", maxw=85)
+            T(104, y, it["packing"], 11.5, "Helvetica-Bold", INK, maxw=90)
+            for k, ln in enumerate(lines):
+                T(212, y + k * 19, ln, 13 if n <= 6 else 11.5, "Helvetica-Bold", INK, maxw=405)
+            y += max(step, 19 * len(lines) + 8)
+        T(671, 668, wtxt(d, "weight"), 12, "Helvetica-Bold", INK, "c", maxw=86)
+        T(765, 668, wtxt(d, "cweight"), 12, "Helvetica-Bold", INK, "c", maxw=86)
+        T(718, 866, d["ftype"], 25, "Helvetica-Bold", INK, "c", maxw=170)   # TBB / To Pay / Paid: Weight ke dono column ke beech, sabse niche
+        # footer
+        # Invoice aur Value: label ke saamne chhota box, dono upar-neeche
+        T(5, 914, "Invoice", 9.5); R(62, 892, 330, 926)
+        T(70, 914, d.get("invoice", ""), 12, "Helvetica-Bold", INK, maxw=252)
+        T(5, 958, "Value", 9.5); R(62, 936, 330, 970)
+        T(70, 958, d["value"], 12, "Helvetica-Bold", INK, maxw=252)
+        try:    # QR code (LR details)
+            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 465, 893
+            c.setFillColorRGB(0, 0, 0)
+            for r_, row_ in enumerate(mat):
+                for k_, v_ in enumerate(row_):
+                    if v_:
+                        c.rect(X(qx + k_ * cq), Y(qy + (r_ + 1) * cq), cq * K + 0.15, cq * K + 0.15, stroke=0, fill=1)
+            T(qx + qs / 2, 1016, "Scan to open LR", 7.5, "Helvetica-Bold", (0, 0, 0), "c")
+        except Exception:
+            pass
+        T(640, 968, "Signature of Booking Official ...............................................", 9.5)
+        if d.get("sign", True) and os.path.exists(SIGN):
+            c.drawImage(ImageReader(SIGN), X(805), Y(964), 205 * K, 76 * K, preserveAspectRatio=True, anchor="c", mask="auto")
+        T(5, 1000, "Goods accepted for carriage on the terms and conditions printed overleaf .", 8.5)
+        if COPY:
+            cw = stringWidth(COPY, "Helvetica-Bold", 10) / K + 40
+            c.setStrokeColorRGB(*RED); c.setLineWidth(1.2)
+            c.roundRect(X(570 - cw / 2), Y(62), cw * K, 26 * K, 4, stroke=1, fill=0)
+            T(570, 55, COPY, 10, "Helvetica-Bold", RED, al="c")
+        c.showPage()
     c.save()
     return buf.getvalue()
 '''
@@ -2376,6 +2384,7 @@ if page == "Company Details":
               ("COMPANY_ADDRESS", "Poora address", ""), ("GSTIN", "GSTIN", ""),
               ("MOBILES", "Mobile numbers (comma se alag, max 3)", ""), ("EMAIL", "Email", ""),
               ("JURISDICTION", "Jurisdiction (jaise Raipur)", ""),
+              ("LR_COPIES", "LR ki copies (comma se alag; har copy ka alag page)", "CONSIGNEE COPY,CONSIGNOR COPY,DRIVER COPY,TRANSPORTER COPY"),
               ("APP_URL", "App ka online link (QR scan par LR isi se khulega, jaise https://xxxx.streamlit.app)", ""), ("LR_PREFIX", "LR number ka prefix (jaise JB)", "LR"),
               ("WA_TO", "WhatsApp number jis par LR PDF jaana hai (country code ke saath)", "918085848888"),
               ("BILL_PREFIX", "Bill number ka prefix (jaise JBC26-27/)", "INV/"),
