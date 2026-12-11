@@ -1325,14 +1325,14 @@ def make_bill_pdf(d, b):
             T(9, 618, "Amount of tax subject to Reverse Charge", 7.5)
 
     # --- declaration + sign ---
-    T(9, 724, "Declaration", 5.8); L(9, 726, 39, 726, 0.4)
-    T(9, 734, "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.", 7, maxw=X1 - 16)
-    L(X0, 738, X1, 738); L(285, 738, 285, BOT)
-    T(12, 748, "Customer's Seal and Signature", 7.5)
-    T(X1 - 18, 749, f"For {COMPANY.upper()}", 7, "Helvetica-Bold", "r", maxw=X1 - 300, col=ORANGE)
-    if b.get("sign", True) and os.path.exists(SIGN):
+    T(9, 694, "Declaration", 5.8); L(9, 696, 39, 696, 0.4)
+    T(9, 705, "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.", 7, maxw=X1 - 16)
+    L(X0, 712, X1, 712); L(285, 712, 285, BOT)
+    T(12, 722, "Customer's Seal and Signature", 7.5)
+    T(X1 - 18, 723, f"For {COMPANY.upper()}", 7, "Helvetica-Bold", "r", maxw=X1 - 300, col=ORANGE)
+    if b.get("sign", True) and os.path.exists(SIGN):   # digital signature - bada aur saaf
         try:
-            c.drawImage(ImageReader(SIGN), X1 - 130, Y(771), 110, 20, preserveAspectRatio=True, anchor="c", mask="auto")
+            c.drawImage(ImageReader(SIGN), X1 - 175, Y(767), 150, 40, preserveAspectRatio=True, anchor="c", mask="auto")
         except Exception:
             pass
     T(X1 - 24, 775, "Authorised Signatory", 7, al="r")
