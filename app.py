@@ -277,6 +277,34 @@ def _party_gst_cb(who):
 def _gst_upper_cb(k):
     st.session_state[k] = re.sub(r"\s+", "", str(st.session_state.get(k, ""))).upper()
 
+# ---------- LR copies: 1 ya 4 (user ki choice, yaad rehti hai) ----------
+def lr_all_copies():
+    return [x.strip().upper() for x in str(cfg("LR_COPIES", "CONSIGNEE COPY,CONSIGNOR COPY,DRIVER COPY,TRANSPORTER COPY")).split(",") if x.strip()]
+
+def lr_copy_mode():
+    m = st.session_state.get("lr_ncopy") or cfg("LR_COPY_MODE", "all")
+    return "1" if str(m) == "1" else "all"
+
+def lr_copy_list():
+    allc = lr_all_copies()
+    return [""] if lr_copy_mode() == "1" or not allc else allc
+
+def _ncopy_cb(wkey):
+    v = st.session_state.get(wkey, "all")
+    st.session_state["lr_ncopy"] = v
+    try:
+        with db() as c:
+            c.execute("insert or replace into settings values('LR_COPY_MODE', ?)", (v,))
+    except Exception:
+        pass
+
+def copy_choice(wkey):
+    """LR PDF ki copies chunne ka option (Naya LR aur Saved LR dono jagah, ek hi choice)."""
+    n = len(lr_all_copies()) or 1
+    st.session_state[wkey] = lr_copy_mode()
+    st.radio("LR PDF mein kitni copies?", ["1", "all"], key=wkey, horizontal=True, on_change=_ncopy_cb, args=(wkey,),
+             format_func=lambda v: "1 copy" if v == "1" else f"{n} copies ({', '.join(x.title() for x in lr_all_copies())})")
+
 # ---------- form state ----------
 MAXI = 8   # ek LR mein max item lines
 KEYS = ["lr_no", "consignor", "consignee", "frm", "to", "truck",
@@ -616,7 +644,7 @@ def make_pdf(d):
         for ln in simpleSplit(text, "Helvetica", sz, width * K):
             T(x, y, ln, sz); y += step
 
-    copies = [x.strip().upper() for x in str(cfg("LR_COPIES", "CONSIGNEE COPY,CONSIGNOR COPY,DRIVER COPY,TRANSPORTER COPY")).split(",") if x.strip()] or [""]
+    copies = lr_copy_list()   # 1 copy (bina naam) ya saari copies - user ki choice
     for COPY in copies:   # har copy ka alag page: Consignee / Consignor / Driver / Transporter
         c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)   # safed LR
         # header
@@ -2299,6 +2327,7 @@ if page == "Naya LR":
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
     d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
     d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
+    copy_choice("ncopy_new")
     b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
     b1.button("💾 Update LR" if editing else "💾 Save LR", use_container_width=True, on_click=save_current, args=(d,))
@@ -2362,6 +2391,7 @@ if page == "Saved LR":
                       on_click=edit_lr_cb, args=(shown[idx],))
             e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
                       on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
+            copy_choice("ncopy_saved")
             p1, p2 = st.columns(2)
             with p1:
                 try:
