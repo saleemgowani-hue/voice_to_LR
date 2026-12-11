@@ -1127,19 +1127,27 @@ def make_bill_pdf(d, b):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(W, H))
     c.setTitle(f"Invoice {b.get('inv_no', '')}")
-    c.setFillColorRGB(0.97, 0.72, 0.80); c.rect(0, 0, W, H, stroke=0, fill=1)   # gehra gulabi (dark pink) kaagaz
+    # safed kaagaz | company naam orange | borders laal | headings/labels purple | details kaale
+    ORANGE, RED, RED_D, PURPLE, HEAD = (0.90, 0.32, 0.0), (0.86, 0.16, 0.16), (0.70, 0.0, 0.0), (0.42, 0.13, 0.58), (0.96, 0.93, 0.99)
+    LABELS = {"INVOICE", "Consignee (Ship to)", "Buyer (Bill to)", "GSTIN/UIN", "State Name", "Invoice No.", "Dated",
+              "Delivery Note", "Reference No. & Date.", "Other References", "Buyer's Order No.", "Dispatch Doc No.",
+              "Delivery Note Date", "Dispatched through", "Destination", "Bill of Lading/LR-RR No.", "Motor Vehicle No.",
+              "Bill QR", "Sl", "No.", "Bilty No..", "Description of", "Services", "HSN/SAC", "Quantity", "Amount", "Total",
+              "Amount Chargeable (in words)", "E. & O.E", "Taxable", "Value", "CGST", "SGST/UTGST", "Integrated Tax", "Rate",
+              "Tax Amount", "Tax Amount (in words) :", "Amount of tax subject to Reverse Charge", "Declaration",
+              "Customer's Seal and Signature", "Authorised Signatory"}
     Y = lambda y: H - y
-    def T(x, y, s, sz=7, f="Helvetica", al="l", maxw=None):
+    def T(x, y, s, sz=7, f="Helvetica", al="l", maxw=None, col=None):
         s = str(s or "")
         if not s:
             return
         while maxw and stringWidth(s, f, sz) > maxw and sz > 4:
             sz -= 0.25
-        c.setFillColorRGB(0, 0, 0); c.setFont(f, sz)
+        c.setFillColorRGB(*(col or (PURPLE if s in LABELS else (0, 0, 0)))); c.setFont(f, sz)
         {"l": c.drawString, "c": c.drawCentredString, "r": c.drawRightString}[al](x, Y(y), s)
     def L(x1, y1, x2, y2, w=0.5):
-        g_ = 0.55 if w < 0.6 else 0.0   # (if/else ek line mein likhne par Streamlit screen par "None" chhapta tha)
-        c.setStrokeColorRGB(g_, g_, g_)
+        rc_ = RED if w < 0.6 else RED_D   # (if/else ek line mein likhne par Streamlit screen par "None" chhapta tha)
+        c.setStrokeColorRGB(*rc_)
         c.setLineWidth(w); c.line(x1, Y(y1), x2, Y(y2))
     def wrap(s, f, sz, w):
         out = []
@@ -1149,10 +1157,10 @@ def make_bill_pdf(d, b):
 
     COMPANY = cfg("COMPANY_NAME", "Your Transport Company")
     ccode, cstate = state_of(cfg("GSTIN"), "22")
-    T(W / 2, 22, "INVOICE", 10, "Helvetica-Bold", "c")
+    T(W / 2, 23, "INVOICE", 13, "Helvetica-Bold", "c")
     X0, X1, XM, XC = 7, 561, 376, 465
     TOP, BOT = 31, 778
-    c.setStrokeColorRGB(0.55, 0.55, 0.55); c.setLineWidth(0.5); c.rect(X0, Y(BOT), X1 - X0, BOT - TOP)
+    c.setStrokeColorRGB(*RED_D); c.setLineWidth(1.1); c.rect(X0, Y(BOT), X1 - X0, BOT - TOP)
 
     # --- company ---
     tx = 12
@@ -1162,7 +1170,7 @@ def make_bill_pdf(d, b):
             tx = 61
         except Exception:
             pass
-    T(tx, 42, COMPANY.upper(), 7.5, "Helvetica-Bold", maxw=XM - tx - 6)
+    T(tx, 43, COMPANY.upper(), 11, "Helvetica-Bold", maxw=XM - tx - 6, col=ORANGE)
     yy = 52
     for ln in wrap(cfg("COMPANY_ADDRESS").upper(), "Helvetica", 7, XM - tx - 8)[:3]:
         T(tx, yy, ln, 7); yy += 9.5
@@ -1224,7 +1232,8 @@ def make_bill_pdf(d, b):
     # --- items table ---
     CX = [X0, 16, 43, 421, 461, 501, X1]
     HT, HB = 301, 328
-    c.setStrokeColorRGB(0, 0, 0); c.setLineWidth(0.9); c.line(X0, Y(HT), X1, Y(HT))
+    c.setFillColorRGB(*HEAD); c.rect(X0, Y(HB), X1 - X0, HB - HT, stroke=0, fill=1)   # heading ki halki patti
+    c.setStrokeColorRGB(*RED_D); c.setLineWidth(0.9); c.line(X0, Y(HT), X1, Y(HT))
     TOT_T, TOT_B = 505, 520
     for xv in CX[1:-1]:
         L(xv, HT, xv, TOT_B)
@@ -1298,7 +1307,7 @@ def make_bill_pdf(d, b):
     T(9, 734, "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.", 7, maxw=X1 - 16)
     L(X0, 738, X1, 738); L(285, 738, 285, BOT)
     T(12, 748, "Customer's Seal and Signature", 7.5)
-    T(X1 - 18, 749, f"For {COMPANY.upper()}", 5.5, "Helvetica-Bold", "r", maxw=X1 - 300)
+    T(X1 - 18, 749, f"For {COMPANY.upper()}", 7, "Helvetica-Bold", "r", maxw=X1 - 300, col=ORANGE)
     if b.get("sign", True) and os.path.exists(SIGN):
         try:
             c.drawImage(ImageReader(SIGN), X1 - 130, Y(771), 110, 20, preserveAspectRatio=True, anchor="c", mask="auto")
