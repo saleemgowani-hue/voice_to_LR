@@ -1835,6 +1835,215 @@ def saved_bills_page():
         except Exception as e:
             st.caption(f"Preview nahi bana: {e}")
 
+# ---------- REPORTS: din-wise / mahine-wise LR report (screen + Excel) ----------
+def _lr_date(r):
+    try:
+        return dt.date.fromisoformat(str(r.get("date")))
+    except ValueError:
+        return None
+
+def report_data(d_from, d_to):
+    rows = []
+    for r in lr_all():
+        dd = _lr_date(r)
+        if dd and d_from <= dd <= d_to:
+            rows.append(r)
+    return sorted(rows, key=lambda r: (_lr_date(r), str(r["lr_no"])))
+
+def _months(d_from, d_to):
+    out, y, m = [], d_from.year, d_from.month
+    while (y, m) <= (d_to.year, d_to.month):
+        out.append(dt.date(y, m, 1)); m += 1
+        if m == 13:
+            y, m = y + 1, 1
+    return out
+
+def report_xlsx(rows, d_from, d_to):
+    """3 sheet: Day-wise, Month-wise (dono formulas se LR Details par), aur LR Details."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    ORANGE, BLUE, BAND, TOT = "E65100", "0D47A1", "F7F9FC", "FFF3E0"
+    thin = Side(style="thin", color="9E9E9E"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    F = lambda **k: Font(name="Arial", **k)
+    MONEY = '#,##0.00;-#,##0.00;"-"'; CNT = '0;-0;"-"'
+    period = f"{d_from.strftime('%d-%m-%Y')} to {d_to.strftime('%d-%m-%Y')}"
+    wb = Workbook()
+
+    def header(ws, title, ncol, widths):
+        cols = [chr(65 + i) for i in range(ncol)]; lc = cols[-1]
+        for col, w in zip(cols, widths):
+            ws.column_dimensions[col].width = w
+        def band(row, text, size, color, bold=True, fill=None, h=None):
+            ws.merge_cells(f"A{row}:{lc}{row}"); c = ws[f"A{row}"]; c.value = text
+            c.font = F(size=size, bold=bold, color=color); c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            if fill:
+                for col in cols:
+                    ws[f"{col}{row}"].fill = PatternFill("solid", fgColor=fill)
+            if h:
+                ws.row_dimensions[row].height = h
+        band(1, cfg("COMPANY_NAME", "Transport Company").upper(), 16, ORANGE, h=26)
+        band(2, cfg("COMPANY_ADDRESS").replace("\n", ", "), 9.5, "333333", bold=False, h=15)
+        info = [x for x in (f"GSTIN: {cfg('GSTIN')}" if cfg("GSTIN") else "", f"Mob: {cfg('MOBILES')}" if cfg("MOBILES") else "") if x]
+        band(3, "     |     ".join(info), 9, "333333", bold=False, h=15)
+        band(4, f"{title}   ({period})", 12.5, "FFFFFF", fill=BLUE, h=22)
+        ws.row_dimensions[5].height = 6
+        ws.sheet_view.showGridLines = False
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.print_options.horizontalCentered = True
+        ws.page_margins.left = ws.page_margins.right = 0.4
+        ws.oddFooter.center.text = "Page &P of &N"; ws.oddFooter.right.text = cfg("COMPANY_NAME"); ws.oddFooter.right.size = 8
+        return cols
+
+    def head_row(ws, heads, r=6):
+        for i, h in enumerate(heads):
+            c = ws.cell(r, i + 1, h); c.font = F(size=10, bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor=ORANGE); c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True); c.border = box
+        ws.row_dimensions[r].height = 30
+
+    def style_row(ws, r, n, ncol, center=(), fmt=None, total=False):
+        for col in range(1, ncol + 1):
+            c = ws.cell(r, col); c.border = box; c.font = F(size=10, bold=total)
+            c.alignment = Alignment(horizontal="center" if col in center else ("right" if fmt and col in fmt else "left"), vertical="center", indent=0 if (col in center or (fmt and col in fmt)) else 1)
+            if total:
+                c.fill = PatternFill("solid", fgColor=TOT)
+            elif n % 2:
+                c.fill = PatternFill("solid", fgColor=BAND)
+            if fmt and col in fmt:
+                c.number_format = fmt[col]
+
+    # ---- LR Details (pehle bana lete hain, baaki sheet isse formulas lete hain) ----
+    det = wb.active; det.title = "LR Details"
+    wd = header(det, "LR DETAILS", 13, (6, 11, 11, 26, 26, 13, 13, 13, 11, 10, 13, 13, 13))
+    head_row(det, ["SN", "Date", "LR Number", "Consignor", "Consignee", "From", "To", "Truck No.", "Weight", "Freight Type",
+                   "Freight (Rs)", "Advance (Rs)", "Balance (Rs)"])
+    FIRST = 7
+    for n, r in enumerate(rows):
+        i = FIRST + n
+        vals = [n + 1, _lr_date(r), str(r["lr_no"]), r.get("consignor", ""), r.get("consignee", ""), r.get("frm", ""), r.get("to", ""),
+                r.get("truck", ""), wtxt(r), r.get("ftype", ""), num(r.get("freight")), num(r.get("advance"))]
+        for col, v in enumerate(vals, 1):
+            det.cell(i, col, v)
+        det.cell(i, 13, f"=K{i}-L{i}")
+        style_row(det, i, n, 13, center=(1, 2, 3, 8, 10), fmt={11: MONEY, 12: MONEY, 13: MONEY})
+        det.cell(i, 2).number_format = "dd-mm-yyyy"
+    last = FIRST + max(len(rows), 1) - 1
+    tr = last + 1
+    det.cell(tr, 1, "Total"); det.merge_cells(f"A{tr}:J{tr}")
+    for col, L in ((11, "K"), (12, "L"), (13, "M")):
+        det.cell(tr, col, f"=SUM({L}{FIRST}:{L}{last})")
+    style_row(det, tr, 0, 13, center=(1,), fmt={11: MONEY, 12: MONEY, 13: MONEY}, total=True)
+    det.freeze_panes = f"A{FIRST}"; det.auto_filter.ref = f"A6:M{last}"; det.print_title_rows = "6:6"
+    det.page_setup.orientation = "landscape"
+    RNG = lambda col: f"'LR Details'!${col}${FIRST}:${col}${last}"
+
+    # ---- Day-wise ----
+    dw = wb.create_sheet("Day-wise", 0)
+    header(dw, "DAY-WISE LR REPORT", 7, (6, 13, 12, 10, 16, 16, 16))
+    head_row(dw, ["SN", "Date", "Day", "No. of LR", "Freight (Rs)", "Advance (Rs)", "Balance (Rs)"])
+    days = [d_from + dt.timedelta(days=k) for k in range((d_to - d_from).days + 1)]
+    for n, day in enumerate(days):
+        i = FIRST + n
+        dw.cell(i, 1, n + 1); dw.cell(i, 2, day); dw.cell(i, 3, day.strftime("%A"))
+        dw.cell(i, 4, f"=COUNTIFS({RNG('B')},B{i})")
+        dw.cell(i, 5, f"=SUMIFS({RNG('K')},{RNG('B')},B{i})")
+        dw.cell(i, 6, f"=SUMIFS({RNG('L')},{RNG('B')},B{i})")
+        dw.cell(i, 7, f"=E{i}-F{i}")
+        style_row(dw, i, n, 7, center=(1, 2, 3, 4), fmt={4: CNT, 5: MONEY, 6: MONEY, 7: MONEY})
+        dw.cell(i, 2).number_format = "dd-mm-yyyy"
+    dl = FIRST + len(days) - 1; t = dl + 1
+    dw.cell(t, 1, "Total"); dw.merge_cells(f"A{t}:C{t}")
+    for col, L in ((4, "D"), (5, "E"), (6, "F"), (7, "G")):
+        dw.cell(t, col, f"=SUM({L}{FIRST}:{L}{dl})")
+    style_row(dw, t, 0, 7, center=(1, 4), fmt={4: CNT, 5: MONEY, 6: MONEY, 7: MONEY}, total=True)
+    dw.freeze_panes = f"A{FIRST}"; dw.print_title_rows = "6:6"; dw.page_setup.orientation = "portrait"
+
+    # ---- Month-wise ----
+    mw = wb.create_sheet("Month-wise", 1)
+    header(mw, "MONTH-WISE LR REPORT", 6, (6, 16, 10, 17, 17, 17))
+    head_row(mw, ["SN", "Month", "No. of LR", "Freight (Rs)", "Advance (Rs)", "Balance (Rs)"])
+    months = _months(d_from, d_to)
+    for n, m1 in enumerate(months):
+        i = FIRST + n
+        nxt = dt.date(m1.year + (m1.month == 12), m1.month % 12 + 1, 1)
+        lo, hi = max(m1, d_from), min(nxt - dt.timedelta(days=1), d_to)
+        mw.cell(i, 1, n + 1); mw.cell(i, 2, m1.strftime("%B %Y"))
+        cond = f'{RNG("B")},">="&DATE({lo.year},{lo.month},{lo.day}),{RNG("B")},"<="&DATE({hi.year},{hi.month},{hi.day})'
+        mw.cell(i, 3, f"=COUNTIFS({cond})")
+        mw.cell(i, 4, f"=SUMIFS({RNG('K')},{cond})")
+        mw.cell(i, 5, f"=SUMIFS({RNG('L')},{cond})")
+        mw.cell(i, 6, f"=D{i}-E{i}")
+        style_row(mw, i, n, 6, center=(1, 2, 3), fmt={3: CNT, 4: MONEY, 5: MONEY, 6: MONEY})
+    ml = FIRST + len(months) - 1; t = ml + 1
+    mw.cell(t, 1, "Total"); mw.merge_cells(f"A{t}:B{t}")
+    for col, L in ((3, "C"), (4, "D"), (5, "E"), (6, "F")):
+        mw.cell(t, col, f"=SUM({L}{FIRST}:{L}{ml})")
+    style_row(mw, t, 0, 6, center=(1, 3), fmt={3: CNT, 4: MONEY, 5: MONEY, 6: MONEY}, total=True)
+    mw.freeze_panes = f"A{FIRST}"; mw.page_setup.orientation = "portrait"
+    wb.active = 0
+    buf = io.BytesIO(); wb.save(buf)
+    return buf.getvalue()
+
+def reports_page():
+    import pandas as pd
+    st.subheader("📊 LR Reports")
+    today = dt.date.today()
+    fy0 = today.year if today.month >= 4 else today.year - 1
+    mode = st.radio("Kis samay ki report?", ["Is mahina", "Mahina chunein", "Financial year", "Apni dates"], horizontal=True, key="rp_mode")
+    if mode == "Is mahina":
+        d_from, d_to = today.replace(day=1), today
+    elif mode == "Mahina chunein":
+        opts = []
+        y, m = today.year, today.month
+        for _ in range(24):
+            opts.append(dt.date(y, m, 1)); m -= 1
+            if m == 0:
+                y, m = y - 1, 12
+        m1 = st.selectbox("Mahina", opts, format_func=lambda x: x.strftime("%B %Y"), key="rp_month")
+        nxt = dt.date(m1.year + (m1.month == 12), m1.month % 12 + 1, 1)
+        d_from, d_to = m1, min(nxt - dt.timedelta(days=1), today) if m1 <= today else nxt - dt.timedelta(days=1)
+    elif mode == "Financial year":
+        fy = st.selectbox("Financial year", [fy0 - k for k in range(5)], format_func=lambda y: f"{y}-{str(y + 1)[2:]} (Apr {y} - Mar {y + 1})", key="rp_fy")
+        d_from, d_to = dt.date(fy, 4, 1), min(dt.date(fy + 1, 3, 31), today)
+    else:
+        c1, c2 = st.columns(2)
+        d_from = c1.date_input("Kab se", value=today.replace(day=1), format="DD-MM-YYYY", key="rp_from")
+        d_to = c2.date_input("Kab tak", value=today, format="DD-MM-YYYY", key="rp_to")
+        if d_to < d_from:
+            st.error("'Kab tak' ki date 'Kab se' ke baad honi chahiye."); return
+    try:
+        rows = report_data(d_from, d_to)
+    except Exception as e:
+        st.error(f"LR nahi mil paye: {e}"); return
+    fr = sum(num(r.get("freight")) for r in rows); adv = sum(num(r.get("advance")) for r in rows)
+    st.caption(f"{d_from.strftime('%d-%m-%Y')} se {d_to.strftime('%d-%m-%Y')}")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Kul LR", len(rows)); k2.metric("Freight", f"₹ {inr(fr)}"); k3.metric("Advance", f"₹ {inr(adv)}"); k4.metric("Balance", f"₹ {inr(fr - adv)}")
+    if not rows:
+        st.info("Is samay mein koi LR nahi bani.")
+    t1, t2, t3 = st.tabs(["📅 Day-wise", "🗓️ Month-wise", "📄 LR list"])
+    with t1:
+        by = {}
+        for r in rows:
+            g = by.setdefault(_lr_date(r), [0, 0.0, 0.0]); g[0] += 1; g[1] += num(r.get("freight")); g[2] += num(r.get("advance"))
+        st.dataframe(pd.DataFrame([{"Date": dd.strftime("%d-%m-%Y"), "Day": dd.strftime("%A"), "No. of LR": v[0],
+                                    "Freight": inr(v[1]), "Advance": inr(v[2]), "Balance": inr(v[1] - v[2])}
+                                   for dd, v in sorted(by.items())]), hide_index=True, use_container_width=True)
+        st.caption("Screen par sirf LR wale din. Excel mein poore samay ka har din aata hai.")
+    with t2:
+        bm = {}
+        for r in rows:
+            k = _lr_date(r).replace(day=1); g = bm.setdefault(k, [0, 0.0, 0.0]); g[0] += 1; g[1] += num(r.get("freight")); g[2] += num(r.get("advance"))
+        st.dataframe(pd.DataFrame([{"Month": k.strftime("%B %Y"), "No. of LR": v[0], "Freight": inr(v[1]), "Advance": inr(v[2]),
+                                    "Balance": inr(v[1] - v[2])} for k, v in sorted(bm.items())]), hide_index=True, use_container_width=True)
+    with t3:
+        st.dataframe(pd.DataFrame([{"Date": _lr_date(r).strftime("%d-%m-%Y"), "LR No": r["lr_no"], "Consignor": r.get("consignor", ""),
+                                    "Consignee": r.get("consignee", ""), "From": r.get("frm", ""), "To": r.get("to", ""),
+                                    "Truck": r.get("truck", ""), "Freight": inr(num(r.get("freight")))} for r in rows]),
+                     hide_index=True, use_container_width=True)
+    st.download_button("📥 Excel Report download karein (Day-wise + Month-wise + LR Details)", report_xlsx(rows, d_from, d_to),
+                       file_name=f"LR_Report_{d_from.strftime('%d-%m-%Y')}_to_{d_to.strftime('%d-%m-%Y')}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
+
 # ---------- Password (login ID nahi, sirf password) ----------
 import secrets as _secrets
 
@@ -1940,7 +2149,7 @@ login_gate()
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
 st.caption(cfg("COMPANY_NAME"))
-MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "Company Details", "🔐 Password"]
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
 
 if page == "🔐 Password":
@@ -1976,6 +2185,9 @@ if page == "🗂️ Saved Bills":
 
 if page == "📒 LR Register":
     register_page()
+
+if page == "📊 Reports":
+    reports_page()
 
 
 if page == "Naya LR":
