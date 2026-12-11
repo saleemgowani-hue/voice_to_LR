@@ -1603,7 +1603,8 @@ def reg_rows(include_saved=True):
         try:
             for x in lr_all():
                 out.append({"date": str(x.get("date", "")), "lr_no": x["lr_no"], "consignor": x.get("consignor", ""),
-                            "consignee": x.get("consignee", ""), "truck": x.get("truck", ""), "src": "Software"})
+                            "consignee": x.get("consignee", ""), "frm": x.get("frm", ""), "to": x.get("to", ""),
+                            "truck": x.get("truck", ""), "src": "Software"})
                 seen.add(_norm_no(x["lr_no"]))
         except Exception:
             pass
@@ -1627,13 +1628,16 @@ def reg_xlsx(rows, period=""):
     thin = Side(style="thin", color="9E9E9E"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
     F = lambda **k: Font(name="Arial", **k)
     wb = Workbook(); ws = wb.active; ws.title = "LR Register"
-    for col, w in zip("ABCDEF", (7, 13, 13, 36, 36, 16)):
+    HEADS = ["SN", "Date", "LR Number", "Name of Consignor", "Name of Consignee", "From", "To", "Truck Number"]
+    KEYS_ = [None, "date", "lr_no", "consignor", "consignee", "frm", "to", "truck"]
+    COLS = "ABCDEFGH"; LC = COLS[len(HEADS) - 1]; CENTER = (1, 2, 3, 8)
+    for col, w in zip(COLS, (6, 12, 12, 32, 32, 16, 16, 15)):
         ws.column_dimensions[col].width = w
     def band(row, text, size, color, bold=True, fill=None, h=None):
-        ws.merge_cells(f"A{row}:F{row}"); c = ws[f"A{row}"]; c.value = text
+        ws.merge_cells(f"A{row}:{LC}{row}"); c = ws[f"A{row}"]; c.value = text
         c.font = F(size=size, bold=bold, color=color); c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         if fill:
-            for col in "ABCDEF":
+            for col in COLS:
                 ws[f"{col}{row}"].fill = PatternFill("solid", fgColor=fill)
         if h:
             ws.row_dimensions[row].height = h
@@ -1644,7 +1648,7 @@ def reg_xlsx(rows, period=""):
     band(4, "LR REGISTER" + (f"   ({period})" if period else ""), 13, "FFFFFF", fill=BLUE, h=24)
     ws.row_dimensions[5].height = 6
     HDR, FIRST = 6, 7
-    for i, h in enumerate(["SN", "Date", "LR Number", "Name of Consignor", "Name of Consignee", "Truck Number"]):
+    for i, h in enumerate(HEADS):
         c = ws.cell(HDR, i + 1, h)
         c.font = F(size=10.5, bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor=ORANGE)
         c.alignment = Alignment(horizontal="center", vertical="center"); c.border = box
@@ -1660,23 +1664,25 @@ def reg_xlsx(rows, period=""):
                 ws.cell(r, 2, dt.date.fromisoformat(str(x.get("date"))))
             except ValueError:
                 ws.cell(r, 2, str(x.get("date") or ""))
-            for col, k in ((3, "lr_no"), (4, "consignor"), (5, "consignee"), (6, "truck")):
-                ws.cell(r, col, str(x.get(k) or ""))
+            for col in range(3, len(HEADS) + 1):
+                ws.cell(r, col, str(x.get(KEYS_[col - 1]) or ""))
         else:
             ws.cell(r, 1, f'=IF(C{r}="","",MAX($A${FIRST}:A{r - 1})+1)')
-        for col in range(1, 7):
+        for col in range(1, len(HEADS) + 1):
             c = ws.cell(r, col); c.border = box; c.font = F(size=10)
-            c.alignment = Alignment(horizontal="center" if col in (1, 2, 3, 6) else "left", vertical="center", indent=0 if col in (1, 2, 3, 6) else 1)
+            c.alignment = Alignment(horizontal="center" if col in CENTER else "left", vertical="center", indent=0 if col in CENTER else 1)
             if n % 2:
                 c.fill = PatternFill("solid", fgColor=BAND)
-        ws.cell(r, 2).number_format = "dd-mm-yyyy"; ws.cell(r, 3).number_format = "@"; ws.cell(r, 6).number_format = "@"
+            if col >= 3:
+                c.number_format = "@"
+        ws.cell(r, 2).number_format = "dd-mm-yyyy"
         ws.row_dimensions[r].height = 18
     dv = DataValidation(type="date", operator="greaterThan", formula1="DATE(2000,1,1)", allow_blank=True, showErrorMessage=True,
                         errorTitle="Date galat hai", error="Date dd-mm-yyyy mein likhein, jaise 10-12-2026")
     ws.add_data_validation(dv); dv.add(f"B{FIRST}:B{LAST}")
-    ws.freeze_panes = f"A{FIRST}"; ws.auto_filter.ref = f"A{HDR}:F{LAST}"
-    ws.print_title_rows = f"{HDR}:{HDR}"; ws.print_area = f"A1:F{LAST}"
-    ws.page_setup.orientation = "portrait"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.freeze_panes = f"A{FIRST}"; ws.auto_filter.ref = f"A{HDR}:{LC}{LAST}"
+    ws.print_title_rows = f"{HDR}:{HDR}"; ws.print_area = f"A1:{LC}{LAST}"
+    ws.page_setup.orientation = "landscape"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0; ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_options.horizontalCentered = True
     ws.page_margins.left = ws.page_margins.right = 0.4; ws.page_margins.top = 0.5; ws.page_margins.bottom = 0.6
@@ -1696,11 +1702,12 @@ def _reg_add_cb():
         ss["rgmsg"] = ("error", f"LR {no} pehle se register mein hai. Dobara nahi joda."); return
     rows = reg_manual()
     rows.append({"date": str(ss["rg_date"]), "lr_no": no, "consignor": str(ss.get("rg_cnor", "")).strip(),
-                 "consignee": str(ss.get("rg_cnee", "")).strip(), "truck": str(ss.get("rg_truck", "")).strip().upper()})
+                 "consignee": str(ss.get("rg_cnee", "")).strip(), "frm": str(ss.get("rg_frm", "")).strip(),
+                 "to": str(ss.get("rg_place_to", "")).strip(), "truck": str(ss.get("rg_truck", "")).strip().upper()})
     try:
         reg_manual_save(rows)
         ss["rgmsg"] = ("success", f"LR {no} register mein jud gayi.")
-        for k in ("rg_lr", "rg_cnor", "rg_cnee", "rg_truck"):
+        for k in ("rg_lr", "rg_cnor", "rg_cnee", "rg_frm", "rg_place_to", "rg_truck"):
             ss[k] = ""
     except Exception as e:
         ss["rgmsg"] = ("error", f"Save nahi hua: {e}")
@@ -1723,6 +1730,8 @@ def register_page():
         b.text_input("LR Number", key="rg_lr")
         a.text_input("Name of Consignor", key="rg_cnor")
         b.text_input("Name of Consignee", key="rg_cnee")
+        a.text_input("From", key="rg_frm")
+        b.text_input("To", key="rg_place_to")
         a.text_input("Truck Number", key="rg_truck")
         st.form_submit_button("➕ Register mein jodein", type="primary", use_container_width=True, on_click=_reg_add_cb)
     if "rgmsg" in ss:
@@ -1748,7 +1757,8 @@ def register_page():
     if rows:
         import pandas as pd
         st.dataframe(pd.DataFrame([{"SN": i + 1, "Date": fmt_d(r["date"]), "LR Number": r["lr_no"], "Name of Consignor": r["consignor"],
-                                    "Name of Consignee": r["consignee"], "Truck Number": r["truck"], "Kahan se": r["src"]}
+                                    "Name of Consignee": r["consignee"], "From": r.get("frm", ""), "To": r.get("to", ""),
+                                    "Truck Number": r["truck"], "Kahan se": r["src"]}
                                    for i, r in enumerate(rows)]), hide_index=True, use_container_width=True)
     period = f"{d_from.strftime('%d-%m-%Y')} to {d_to.strftime('%d-%m-%Y')}" if rows else ""
     st.download_button("📥 Excel Register download karein", reg_xlsx(rows, period),
@@ -1760,6 +1770,70 @@ def register_page():
         with st.expander("🗑️ Form se jodi galat entry hatayein"):
             pick = st.selectbox("Kaunsi entry?", manual, format_func=lambda r: f"{r['lr_no']} | {fmt_d(r['date'])} | {r['consignor']} → {r['consignee']}", key="rg_del")
             st.button("Hatayein", on_click=_reg_del_cb, args=(pick["idx"],))
+
+def saved_bills_page():
+    ss = st.session_state
+    st.subheader("🗂️ Saved Bills")
+    try:
+        rows = [r for r in lr_all() if (r.get("bill") or {}).get("inv_no")]
+    except Exception as e:
+        st.error(f"Bills nahi mil paye: {e}"); return
+    if not rows:
+        st.info("Abhi koi bill save nahi hua. LR ka bill '🧾 Bill' section se banayein."); return
+    def bdate(r):
+        try:
+            return dt.date.fromisoformat(str(r["bill"].get("inv_date")))
+        except ValueError:
+            return None
+    q = st.text_input("🔍 Dhoondhein (Invoice No / Party / GSTIN / LR No / Truck)", key="sb_q").strip().lower()
+    ds = [x for x in (bdate(r) for r in rows) if x]
+    f1, f2 = st.columns(2)
+    d_from = f1.date_input("Kab se", value=min(ds) if ds else dt.date.today(), format="DD-MM-YYYY", key="sb_from")
+    d_to = f2.date_input("Kab tak", value=max(ds + [dt.date.today()]), format="DD-MM-YYYY", key="sb_to")
+    def keep(r):
+        b = r["bill"]; dd = bdate(r)
+        if dd and not (d_from <= dd <= d_to):
+            return False
+        hay = " ".join(str(x) for x in (b.get("inv_no"), b.get("buyer"), b.get("buyer_gstin"), r["lr_no"], b.get("vehicle"), r.get("truck"))).lower()
+        return q in hay if q else True
+    shown = sorted([r for r in rows if keep(r)], key=lambda r: (bdate(r) or dt.date.min, str(r["bill"].get("inv_no"))), reverse=True)
+    tot_t = tot_g = 0.0
+    table = []
+    for r in shown:
+        b = r["bill"]; rate, igst, taxable, tax, grand = tax_calc(b)
+        tot_t += taxable; tot_g += grand
+        table.append({"Invoice No": b.get("inv_no"), "Date": fmt_d(b.get("inv_date")), "LR No": r["lr_no"],
+                      "Party (Bill to)": b.get("buyer"), "GSTIN": b.get("buyer_gstin", ""),
+                      "GST": TAX_OPTS.get(tax_mode(b.get("tax")), ""), "Amount": inr(taxable),
+                      "Tax (RCM)": inr(tax) if tax else "", "Bill Total": inr(grand)})
+    st.write(f"**{len(shown)} bill**  |  Amount: Rs {inr(tot_t)}  |  Bill Total: Rs {inr(tot_g)}")
+    if not shown:
+        st.info("In filters mein koi bill nahi mila."); return
+    import pandas as pd
+    st.dataframe(pd.DataFrame(table), hide_index=True, use_container_width=True)
+    idx = st.selectbox("Bill chunein", range(len(shown)), key="sb_pick",
+                       format_func=lambda i: f"{shown[i]['bill'].get('inv_no')} | {shown[i]['bill'].get('buyer')} | LR {shown[i]['lr_no']} | Rs {table[i]['Bill Total']}")
+    r = shown[idx]; b = r["bill"]
+    try:
+        pdf = make_bill_pdf(r, b)
+    except Exception as e:
+        st.error(f"Bill PDF nahi bani: {e}"); return
+    c1, c2 = st.columns(2)
+    c1.button("✏️ Bill kholein / badlein", type="primary", use_container_width=True, on_click=open_bill_cb, args=(r["lr_no"],))
+    c2.download_button("📄 Bill PDF download", pdf, file_name=bill_pdf_name(r, b), mime="application/pdf", use_container_width=True)
+    p1, p2 = st.columns(2)
+    with p1:
+        print_button(pdf, f"🖨️ Bill {b.get('inv_no', '')} Print", "sbp")
+    with p2:
+        try:
+            print_button(make_pdf(r), f"🖨️ LR {r['lr_no']} Print", "sbl")
+        except Exception:
+            pass
+    with st.expander("👁️ Bill ka preview"):
+        try:
+            st.image(pdf_to_png(pdf), use_container_width=True)
+        except Exception as e:
+            st.caption(f"Preview nahi bana: {e}")
 
 # ---------- Password (login ID nahi, sirf password) ----------
 import secrets as _secrets
@@ -1866,7 +1940,7 @@ login_gate()
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
 st.caption(cfg("COMPANY_NAME"))
-MENU = ["Naya LR", "Saved LR", "🧾 Bill", "📒 LR Register", "Company Details", "🔐 Password"]
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "Company Details", "🔐 Password"]
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
 
 if page == "🔐 Password":
@@ -1896,6 +1970,9 @@ if page == "🔐 Password":
 
 if page == "🧾 Bill":
     bill_page()
+
+if page == "🗂️ Saved Bills":
+    saved_bills_page()
 
 if page == "📒 LR Register":
     register_page()
