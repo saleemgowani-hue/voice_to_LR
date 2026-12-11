@@ -660,7 +660,21 @@ def make_pdf(d):
         L(118, y, 755, y, 0.5, [1, 2])
     for y_, who in ((462, "consignor"), (528, "consignee")):   # naam, aur GSTIN usi line par daayein
         g_ = str(d.get(who + "_gst", "") or "").strip().upper()
-        T(125, y_, d[who], 13, "Helvetica-Bold", INK, maxw=420 if g_ else 620)
+        mw_ = 420 if g_ else 620
+        if who == "consignor":
+            # Consignor ki 2 dotted line hain: naam lamba ho to dusri line par bhi jaaye
+            nm_ = re.sub(r"\s+", " ", str(d[who] or "")).strip()
+            sz_ = 13
+            lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K) if nm_ else []
+            while len(lines_) > 2 and sz_ > 9:
+                sz_ -= 0.5
+                lines_ = simpleSplit(nm_, "Helvetica-Bold", sz_, mw_ * K)
+            if len(lines_) > 2:
+                lines_ = [lines_[0], " ".join(lines_[1:])]
+            for k_, ln_ in enumerate(lines_[:2]):
+                T(125, y_ + 30 * k_, ln_, sz_, "Helvetica-Bold", INK, maxw=mw_ if k_ == 0 else 620)
+        else:
+            T(125, y_, d[who], 13, "Helvetica-Bold", INK, maxw=mw_)
         if g_:
             T(752, y_, "GSTIN: " + g_, 11, "Helvetica-Bold", INK, "r", maxw=190)
     # truck / from / to
