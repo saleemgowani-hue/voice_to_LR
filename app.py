@@ -1619,6 +1619,22 @@ def reg_rows(include_saved=True):
             return (dt.date.max, r["lr_no"])
     return sorted(out, key=k)
 
+def _xl_wrap_row(ws, r, cols_widths, base=18):
+    """Lambe naam (jaise ek se zyada Consignor) agli line mein aa jaayein: wrap + row ki oonchai badhao."""
+    import textwrap
+    from openpyxl.styles import Alignment
+    lines = 1
+    for col, w in cols_widths:
+        c = ws.cell(r, col)
+        txt = str(c.value or "")
+        if not txt:
+            continue
+        c.alignment = Alignment(horizontal=c.alignment.horizontal, vertical="center", wrap_text=True, indent=c.alignment.indent)
+        cpl = max(4, int(w * 1.05) - 2)   # Arial 10 mein lagbhag itne akshar ek line mein
+        n = sum(max(1, len(textwrap.wrap(part, cpl))) for part in txt.split("\n"))
+        lines = max(lines, n)
+    ws.row_dimensions[r].height = max(base, 13.5 * lines + 4)
+
 def reg_xlsx(rows, period=""):
     """LR Register ki professional Excel (company naam, address, GSTIN ke saath)."""
     from openpyxl import Workbook
@@ -1677,6 +1693,8 @@ def reg_xlsx(rows, period=""):
                 c.number_format = "@"
         ws.cell(r, 2).number_format = "dd-mm-yyyy"
         ws.row_dimensions[r].height = 18
+        if n < len(rows):
+            _xl_wrap_row(ws, r, [(4, 32), (5, 32), (6, 16), (7, 16), (8, 15)])
     dv = DataValidation(type="date", operator="greaterThan", formula1="DATE(2000,1,1)", allow_blank=True, showErrorMessage=True,
                         errorTitle="Date galat hai", error="Date dd-mm-yyyy mein likhein, jaise 10-12-2026")
     ws.add_data_validation(dv); dv.add(f"B{FIRST}:B{LAST}")
@@ -1926,6 +1944,7 @@ def report_xlsx(rows, d_from, d_to):
         det.cell(i, 13, f"=K{i}-L{i}")
         style_row(det, i, n, 13, center=(1, 2, 3, 8, 10), fmt={11: MONEY, 12: MONEY, 13: MONEY})
         det.cell(i, 2).number_format = "dd-mm-yyyy"
+        _xl_wrap_row(det, i, [(4, 26), (5, 26), (6, 13), (7, 13), (8, 13), (9, 11)])
     last = FIRST + max(len(rows), 1) - 1
     tr = last + 1
     det.cell(tr, 1, "Total"); det.merge_cells(f"A{tr}:J{tr}")
