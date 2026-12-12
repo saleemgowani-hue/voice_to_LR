@@ -757,8 +757,8 @@ def make_pdf(d):
         T(5, 958, "Value", 9.5); R(62, 936, 330, 970)
         T(70, 958, d["value"], 12, "Helvetica-Bold", INK, maxw=252)
         # PO No.: QR ki purani jagah par label + box
-        T(352, 914, "PO No.", 9.5); R(410, 892, 625, 926)
-        T(418, 914, d.get("po_no", ""), 12, "Helvetica-Bold", INK, maxw=200)
+        T(336, 914, "PO No.", 9.5); R(395, 892, 700, 926)
+        T(403, 914, d.get("po_no", ""), 12, "Helvetica-Bold", INK, maxw=289)
         try:    # QR code (LR details) - signature ke baad daayein kone mein
             mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 1030, 893
             c.setFillColorRGB(0, 0, 0)
@@ -769,9 +769,9 @@ def make_pdf(d):
             T(qx + qs / 2, 1016, "Scan to open LR", 7.5, "Helvetica-Bold", (0, 0, 0), "c")
         except Exception:
             pass
-        T(640, 968, "Signature of Booking Official ...............................................", 9.5)
+        T(712, 968, "Signature of Booking Official .........................", 9.5)
         if d.get("sign", True) and os.path.exists(SIGN):
-            c.drawImage(ImageReader(SIGN), X(805), Y(964), 205 * K, 76 * K, preserveAspectRatio=True, anchor="c", mask="auto")
+            c.drawImage(ImageReader(SIGN), X(790), Y(964), 205 * K, 76 * K, preserveAspectRatio=True, anchor="c", mask="auto")
         T(5, 1000, "Goods accepted for carriage on the terms and conditions printed overleaf .", 8.5)
         if COPY:
             cw = stringWidth(COPY, "Helvetica-Bold", 10) / K + 40
