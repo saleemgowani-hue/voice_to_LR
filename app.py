@@ -757,8 +757,12 @@ def make_pdf(d):
         T(5, 958, "Value", 9.5); R(62, 936, 330, 970)
         T(70, 958, d["value"], 12, "Helvetica-Bold", INK, maxw=252)
         # PO No.: QR ki purani jagah par label + box
-        T(336, 914, "PO No.", 9.5); R(395, 892, 700, 926)
-        T(403, 914, d.get("po_no", ""), 12, "Helvetica-Bold", INK, maxw=289)
+        # PO No. box: Invoice + Value dono box jitna ooncha (pehle se double), number beech mein
+        T(336, 936, "PO No.", 9.5); R(395, 892, 700, 970)
+        po_ = re.sub(r"\s+", " ", str(d.get("po_no", "") or "")).strip()
+        po_l = simpleSplit(po_, "Helvetica-Bold", 12 * K, 289 * K)[:2] if po_ else []
+        for i_, ln_ in enumerate(po_l):
+            T(403, (936 if len(po_l) == 1 else 925 + 22 * i_), ln_, 12, "Helvetica-Bold", INK, maxw=289)
         try:    # QR code (LR details) - signature ke baad daayein kone mein
             mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 1030, 893
             c.setFillColorRGB(0, 0, 0)
