@@ -62,7 +62,7 @@ def _chk(r):
         raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
 
 def lr_pack(d):
-    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst"]}
+    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst", "po_no"]}
     o["sign"] = bool(d.get("sign", True)); o["items"] = d.get("items") or []
     if d.get("bill"):
         o["bill"] = d["bill"]
@@ -318,7 +318,7 @@ def init():
             st.session_state.setdefault(f"f_{p}_{i}", "")
     st.session_state.setdefault("f_ftype", "TBB")
     st.session_state.setdefault("f_date", dt.date.today())
-    st.session_state.setdefault("f_cnor_gst", ""); st.session_state.setdefault("f_cnee_gst", "")
+    st.session_state.setdefault("f_cnor_gst", ""); st.session_state.setdefault("f_cnee_gst", ""); st.session_state.setdefault("f_po", "")
     if not st.session_state["f_lr_no"]:
         st.session_state["f_lr_no"] = next_lr_no()
 
@@ -466,7 +466,7 @@ def lr_token(d, descr_max=None):
         ds = _clean(it["descr"])
         rows.append("\x1f".join([_clean(it["packages"]), _clean(it["packing"]), ds[:descr_max] if descr_max else ds]))
     head = "\x1f".join(_clean(d.get(k, "")) for k in _F) + "\x1f" + ("1" if d.get("sign", True) else "0") + "\x1f" + _clean(d.get("wunit") or "KG") + "\x1f" + _clean(d.get("cunit") or "KG")
-    head += "\x1f" + _clean(d.get("consignor_gst", "")) + "\x1f" + _clean(d.get("consignee_gst", ""))   # purane QR mein ye nahi the - koi dikkat nahi
+    head += "\x1f" + _clean(d.get("consignor_gst", "")) + "\x1f" + _clean(d.get("consignee_gst", "")) + "\x1f" + _clean(d.get("po_no", ""))   # purane QR mein ye nahi the - koi dikkat nahi
     raw = (head + "\x1d" + "\x1e".join(rows)).encode("utf-8")
     co = zlib.compressobj(9, zlib.DEFLATED, -15)
     comp = co.compress(raw) + co.flush()
@@ -488,6 +488,7 @@ def lr_from_token(tok):
     d["cunit"] = p[len(_F) + 2] if len(p) > len(_F) + 2 and p[len(_F) + 2] else "KG"
     d["consignor_gst"] = p[len(_F) + 3] if len(p) > len(_F) + 3 else ""
     d["consignee_gst"] = p[len(_F) + 4] if len(p) > len(_F) + 4 else ""
+    d["po_no"] = p[len(_F) + 5] if len(p) > len(_F) + 5 else ""
     items = []
     for r in rest.split("\x1e") if rest else []:
         q = (r.split("\x1f") + ["", "", ""])[:3]
@@ -755,8 +756,11 @@ def make_pdf(d):
         T(70, 914, d.get("invoice", ""), 12, "Helvetica-Bold", INK, maxw=252)
         T(5, 958, "Value", 9.5); R(62, 936, 330, 970)
         T(70, 958, d["value"], 12, "Helvetica-Bold", INK, maxw=252)
-        try:    # QR code (LR details)
-            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 465, 893
+        # PO No.: QR ki purani jagah par label + box
+        T(352, 914, "PO No.", 9.5); R(410, 892, 625, 926)
+        T(418, 914, d.get("po_no", ""), 12, "Helvetica-Bold", INK, maxw=200)
+        try:    # QR code (LR details) - signature ke baad daayein kone mein
+            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 108.0; cq = qs / nq; qx, qy = 1030, 893
             c.setFillColorRGB(0, 0, 0)
             for r_, row_ in enumerate(mat):
                 for k_, v_ in enumerate(row_):
@@ -960,6 +964,7 @@ def edit_lr_cb(d):
     gm = gst_master()
     ss["f_cnor_gst"] = d.get("consignor_gst") or gm.get(_pkey(d.get("consignor")), "")
     ss["f_cnee_gst"] = d.get("consignee_gst") or gm.get(_pkey(d.get("consignee")), "")
+    ss["f_po"] = d.get("po_no", "")
     try:
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
     except ValueError:
@@ -976,7 +981,7 @@ def reset_form():
     for k in KEYS:
         st.session_state["f_" + k] = ""
     st.session_state["f_ftype"] = "TBB"
-    st.session_state["f_cnor_gst"] = ""; st.session_state["f_cnee_gst"] = ""
+    st.session_state["f_cnor_gst"] = ""; st.session_state["f_cnee_gst"] = ""; st.session_state["f_po"] = ""
     st.session_state["spoken"] = ""
     st.session_state["last_audio"] = None
     # mic recording aur upload ki hui file bhi hatao: naya key = naya khaali widget
@@ -2314,6 +2319,7 @@ if page == "Naya LR":
     c1, c2 = st.columns(2)
     c1.text_input("Value", key="f_value")
     c2.text_input("Invoice Number (ek se zyada ho to comma se alag karein)", key="f_invoice")
+    c1.text_input("PO Number", key="f_po", placeholder="Purchase Order no. (na ho to khaali)")
     tot = num(st.session_state["f_freight"])
     st.write(f"**Total: Rs {tot:g}  |  Balance: Rs {tot - num(st.session_state['f_advance']):g}**")
 
@@ -2327,6 +2333,7 @@ if page == "Naya LR":
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
     d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
     d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
+    d["po_no"] = str(st.session_state.get("f_po", "")).strip()
     copy_choice("ncopy_new")
     b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
