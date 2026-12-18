@@ -2565,7 +2565,10 @@ if page == "Naya LR":
     for i in range(int(st.session_state["n_items"])):
         if i:
             st.markdown(f"<div style='margin-top:4px;font-size:0.85em;opacity:.7'>Item {i + 1}</div>", unsafe_allow_html=True)
-        a, b, w1, w2 = st.columns([1, 1.6, 1.5, 1.1])
+        if i == 0:
+            a, b, w1, w2 = st.columns([1, 1.6, 1.5, 1.1])
+        else:   # doosre item mein weight nahi - khaali jagah na bane
+            a, b = st.columns([1, 1.6])
         a.text_input("Packages", key=f"f_ipk_{i}", placeholder="Pkgs")
         b.text_input("Method of Packing", key=f"f_ipack_{i}", placeholder="Packing")
         # Description: poori chaudai, 2 line ooncha - lamba description poora dikhe
