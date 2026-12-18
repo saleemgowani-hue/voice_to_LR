@@ -143,7 +143,7 @@ def lr_save(d):
                           json={"lr_no": d["lr_no"], "data": data, "updated": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"})
         _chk(r)
         lr_numbers.clear()
-        party_names.clear()
+        party_names.clear(); place_names.clear()
         remember_gst(d)
         return
     cols = ["lr_no", "date", "consignor", "consignee", "frm", "to_", "truck", "packages", "packing", "descr",
@@ -157,7 +157,7 @@ def lr_save(d):
         else:
             c.execute(f"insert into lr({','.join(cols)},items,data,updated,created) values({','.join('?' * (len(cols) + 4))})", vals + [now])
     lr_numbers.clear()
-    party_names.clear()
+    party_names.clear(); place_names.clear()
     remember_gst(d)
 
 def next_lr_no():
@@ -265,7 +265,7 @@ def remember_gst(d):
                     rec["state"] = code
                 p[_pkey(nm)] = rec; changed = True
         if changed:
-            kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear()
+            kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear()
     except Exception:
         pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
 
@@ -305,6 +305,26 @@ def party_names():
     except Exception:
         pass
     return sorted(seen.values(), key=str.upper)
+
+@st.cache_data(ttl=60, show_spinner=False)
+def place_names():
+    """From / To dropdown ke liye purane LR ki jagah ke naam."""
+    seen = {}
+    try:
+        for x in lr_all():
+            for n in (x.get("frm"), x.get("to")):
+                n = re.sub(r"\s+", " ", str(n or "")).strip()
+                if n and _pkey(n) not in seen:
+                    seen[_pkey(n)] = n
+    except Exception:
+        pass
+    return sorted(seen.values(), key=str.upper)
+
+def _place_pick_cb(k):
+    ss = st.session_state
+    if ss.get("pick_" + k):
+        ss["f_" + k] = ss["pick_" + k]
+    ss["pick_" + k] = None
 
 def _party_pick_cb(who):
     """Dropdown se party chuni to naam aur saved GSTIN form mein bhar do."""
@@ -1193,12 +1213,12 @@ def bill_party_save(name, addr, gstin, state, tax):
     rec = dict(p.get(_pkey(name), {}))
     rec.update({"name": str(name).strip(), "addr": addr, "gstin": str(gstin).strip().upper(), "state": state, "tax": tax})
     p[_pkey(name)] = rec
-    kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear()
+    kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear()
 
 def bill_party_delete(name):
     p = bill_parties()
     if p.pop(_pkey(name), None) is not None:
-        kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear()
+        kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear()
 
 def bill_numbers(skip_lr=None, rows=None):
     out = {}
@@ -1217,11 +1237,15 @@ def next_bill_no():
         start = int(cfg("BILL_START", "1") or 1)
     except ValueError:
         start = 1
-    nums = []
+    best = None   # sabse bada (aakhri) bill number - prefix chahe jo ho
     for k in bill_numbers():
-        if k.startswith(pre.upper()) and (m := re.search(r"(\d+)$", k)):
-            nums.append(int(m.group(1)))
-    return f"{pre}{max(nums + [start - 1]) + 1}"
+        m = re.search(r"(\d+)$", k)
+        if m and (best is None or int(m.group(1)) > best[0]):
+            best = (int(m.group(1)), k[:m.start()], len(m.group(1)))
+    if best is None or best[0] < start:
+        return f"{pre}{start}"
+    n, p, w = best   # jaise aakhri 234 tha to 235 (aage ke 0 bhi wahi rahenge: 009 -> 010)
+    return f"{p}{str(n + 1).zfill(w)}"
 
 def lr_line(d):
     """Ek LR se bill ki ek line: LR no, description, quantity, amount."""
@@ -1281,6 +1305,27 @@ def _rupee(c, x, y, sz):
     c.line(x, t - sz * 0.42, x + w * 0.8, y)
     return w + sz * 0.25
 
+BANK_FIELDS = [("BANK_HOLDER", "A/c Holder (bank khate ka naam)", "JAI BAJRANG CARGO CARRIERS"),
+               ("BANK_NAME", "Bank ka naam (bill par chhapega, khaali = nahi)", "IndusInd Bank"),
+               ("BANK_AC", "Bank A/c No.", ""),
+               ("BANK_IFSC", "IFS Code", ""),
+               ("BANK_BRANCH", "Bank Branch ka address", "BIRGAON Branch, Ground Floor, D.M. Tower, Birgaon, Beside RTO of Banjari Mata Mandir, RAIPUR Chhattisgarh- 493221")]
+
+def bank_details():
+    return [(lab, cfg(k, dflt).strip()) for (k, _l, dflt), lab in zip(BANK_FIELDS, ("A/c Holder", "Bank Name", "A/c No.", "IFS Code", "Branch"))
+            if cfg(k, dflt).strip()]
+
+def logo_orange():
+    """Bill ke liye logo (Bajrangbali) orange rang mein."""
+    from PIL import Image
+    im = Image.open(LOGO).convert("RGBA")
+    a = im.getchannel("A")
+    if a.getextrema()[0] >= 250:   # transparent nahi - gehre hisse ko hi rang do
+        a = im.convert("L").point(lambda v: 255 - v)
+    out = Image.new("RGBA", im.size, (232, 96, 10, 0)); out.putalpha(a)
+    bio = io.BytesIO(); out.save(bio, "PNG"); bio.seek(0)
+    return bio
+
 def make_bill_pdf(d, b):
     """Tax Invoice - halke neele patte (colourful), A4."""
     from reportlab.lib.utils import simpleSplit, ImageReader
@@ -1339,19 +1384,17 @@ def make_bill_pdf(d, b):
         BAND(38, 106)
         if os.path.exists(LOGO):
             try:
-                c.drawImage(ImageReader(LOGO), X0 + 6, Y(102), 58, 60, preserveAspectRatio=True, anchor="c", mask="auto")
+                c.drawImage(ImageReader(logo_orange()), X0 + 4, Y(104), 64, 64, preserveAspectRatio=True, anchor="c", mask="auto")
             except Exception:
                 pass
-        T(W / 2, 60, COMPANY.upper(), 17, B, "c", maxw=420, col=ORANGE)
-        yy = 72
-        for ln in wrap(cfg("COMPANY_ADDRESS").upper().replace("\n", ", "), B, 7.5, 400)[:2]:
-            T(W / 2, yy, ln, 7.5, B, "c"); yy += 9
+        T(W / 2 + 18, 64, COMPANY.upper(), 27, B, "c", maxw=X1 - X0 - 120, col=ORANGE)   # bada naam
+        yy = 77
+        for ln in wrap(cfg("COMPANY_ADDRESS").upper().replace("\n", ", "), B, 7.5, 420)[:2]:
+            T(W / 2 + 18, yy, ln, 7.5, B, "c", maxw=440); yy += 9
         mob = ", ".join(m.strip() for m in str(cfg("MOBILES")).split(",") if m.strip())
-        info = "  |  ".join(x for x in (f"Mob: {mob}" if mob else "", cfg("EMAIL")) if x)
+        info = "  |  ".join(x for x in (f"Mob: {mob}" if mob else "", cfg("EMAIL"), f"PAN: {cg[2:12]}" if len(cg) == 15 else "") if x)
         if info:
-            T(W / 2, yy, info, 7, B, "c", maxw=420); yy += 9
-        if len(cg) == 15:
-            T(W / 2, yy, f"Company's PAN: {cg[2:12]}", 7, B, "c")
+            T(W / 2 + 18, min(yy, 102), info, 7, B, "c", maxw=440)
         BAND(106, 119, BLUE2)
         T(W / 2, 115.5, f"GSTIN/UIN: {cg}" + (f"      State Name: {cstate}, Code: {ccode}" if cstate else ""), 8, B, "c")
         L(X0, 106, X1, 106); L(X0, 119, X1, 119)
@@ -1405,15 +1448,34 @@ def make_bill_pdf(d, b):
 
         # ---------- Bill QR ----------
         QS = 92.0 if len(blines) <= 12 else 64.0   # bahut LR hon to QR chhota, items ko jagah
+        XB = X0 + 150          # bank details yahan se (QR ke baju mein)
+        XQ = X1 - QS - 12      # QR yahan se
         BAND(y3 + 6, y3 + 19, BLUE, X0, X0 + 120)
         T(X0 + 6, y3 + 15.5, "Bill QR", 9, B, col=NAVY)
-        T(X0 + 6, y3 + 34, "Is QR ko phone se scan karke ye bill dekhein.", 7.2, R)
-        T(X0 + 6, y3 + 44, f"Scan this QR to view invoice {b.get('inv_no', '')}.", 7.2, R)
+        for k_, ln in enumerate(wrap("Is QR ko phone se scan karke ye bill dekhein.", R, 7.2, XB - X0 - 14)):
+            T(X0 + 6, y3 + 34 + 9 * k_, ln, 7.2, R)
+        for k_, ln in enumerate(wrap(f"Scan this QR to view invoice {b.get('inv_no', '')}.", R, 7.2, XB - X0 - 14)):
+            T(X0 + 6, y3 + 58 + 9 * k_, ln, 7.2, R)
+        bank = bank_details()
+        bh = 0
+        if bank:
+            BAND(y3 + 6, y3 + 19, BLUE, XB, XQ - 6)
+            T(XB + 6, y3 + 15.5, "Company's Bank Details", 8.5, B, col=NAVY)
+            yb = y3 + 30; bw = XQ - XB - 18
+            for k, v in bank:
+                if k == "Branch":
+                    T(XB + 6, yb, "Branch:", 7.2, B, col=NAVY); yb += 9
+                    for ln in wrap(v.upper(), B, 7.2, bw)[:4]:
+                        T(XB + 6, yb, ln, 7.2, B); yb += 9
+                else:
+                    KV(XB + 6, yb, k, v.upper() if k != "Bank Name" else v, bw, 7.2); yb += 9.5
+            bh = yb - y3 - 4
+            L(XB, y3, XB, y3 + max(QS + 8, bh)); L(XQ - 6, y3, XQ - 6, y3 + max(QS + 8, bh))
         try:
             _draw_qr(c, bill_qr_payload(d, b), X1 - QS - 8, y3 + 4, QS, H)
         except Exception:
             pass
-        y4 = y3 + QS + 8
+        y4 = y3 + max(QS + 8, bh)
 
         # ---------- neeche se upar: footer, sign, declaration, remarks/bank, tax, words, total ----------
         FOOT = 830.0
@@ -1431,12 +1493,11 @@ def make_bill_pdf(d, b):
         d_top = s_top - 24
         T(X0 + 6, d_top + 9, "Declaration", 7.5, B, col=NAVY)
         T(X0 + 6, d_top + 19, "We declare that this invoice shows the actual price of the services described and that all particulars are true and correct.", 7, B, maxw=X1 - X0 - 12)
-        bank = [(k, cfg(v).strip()) for k, v in (("Bank Name", "BANK_NAME"), ("A/c No.", "BANK_AC"), ("Branch & IFS Code", "BANK_IFSC"))]
-        bank = [(k, v) for k, v in bank if v]
+        bank = []   # bank details ab QR ke baju mein
         rem = re.sub(r"\s+", " ", str(b.get("remarks", "") or "")).strip()
         rb_h = 0
         if bank or rem:
-            rl = wrap(rem.upper(), B, 7, XR - X0 - 20)[:3] if rem else []
+            rl = wrap(rem.upper(), B, 7, X1 - X0 - 20)[:3] if rem else []
             rb_h = 14 + 9 * max(len(bank), len(rl), 1) + 4
             rb_top = d_top - rb_h
             L(X0, d_top, X1, d_top)
@@ -2646,7 +2707,12 @@ if page == "Naya LR":
         if g and not GSTIN_RE.match(g):
             n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
     c1, c2 = st.columns(2)
-    c1.text_input("From", key="f_frm"); c2.text_input("To", key="f_to")
+    _pl = place_names()
+    for col_, k, lab in ((c1, "frm", "From"), (c2, "to", "To")):
+        if _pl:
+            col_.selectbox(f"📋 Saved {lab} chunein", _pl, index=None, key="pick_" + k,
+                           placeholder="Jagah type karke dhoondhein", on_change=_place_pick_cb, args=(k,))
+        col_.text_input(lab, key="f_" + k)
     st.text_input("Truck No.", key="f_truck")
     st.markdown("**Items** (Packages · Method of Packing · Description · Weight sirf pehli line mein)")
     _wtext, _wunit = parse_wt(st.session_state["f_weight"])
@@ -2783,9 +2849,7 @@ if page == "Company Details":
               ("BILL_PREFIX", "Bill number ka prefix (jaise JBC26-27/)", "INV/"),
               ("BILL_START", "Pehla bill number (is software se banne wala, jaise 286)", "1"),
               ("BILL_COPIES", "Bill ki copies (comma se alag, jaise ORIGINAL FOR RECIPIENT,DUPLICATE FOR TRANSPORTER)", "ORIGINAL FOR RECIPIENT"),
-              ("BANK_NAME", "Bank ka naam (bill par chhapega, khaali = nahi)", ""),
-              ("BANK_AC", "Bank A/c No.", ""),
-              ("BANK_IFSC", "Branch & IFS Code", "")]
+              ] + BANK_FIELDS
     with st.form("company"):
         vals = {k: st.text_input(lab, value=cfg(k, dflt), key="cfg_" + k) for k, lab, dflt in FIELDS}
         logo = st.file_uploader("Logo (png/jpg) - LR ke upar-baayen kone mein lagega", type=["png", "jpg", "jpeg"])
