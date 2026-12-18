@@ -694,6 +694,7 @@ TAGLINE = S.get("TAGLINE", "FLEET OWNER, TRANSPORT CONTRACTORS & COMMISSION AGEN
 JURIS = S.get("JURISDICTION", "")
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
 SIGN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signature.png")
+STAMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stamp.png")   # rubber stamp (bill par sign ke saath)
 K = 0.726
 PW, PH = 1159 * K, 1020 * K
 PINK = (0.97, 0.78, 0.95); RED = (1.0, 0.42, 0.0); INK = (0, 0, 0)   # RED = company naam ka rang (orange)
@@ -1326,6 +1327,22 @@ def logo_orange():
     bio = io.BytesIO(); out.save(bio, "PNG"); bio.seek(0)
     return bio
 
+def stamp_parts():
+    """Stamp ko do hisson mein kaato (upar naam, neeche Proprietor) - beech mein sign ki jagah."""
+    from PIL import Image
+    im = Image.open(STAMP).convert("RGBA")
+    rows = [any(v > 60 for v in im.getchannel("A").crop((0, y, im.width, y + 1)).getdata()) for y in range(im.height)]
+    ys = [y for y, r in enumerate(rows) if r]
+    cut = None
+    for p, q in zip(ys, ys[1:]):
+        if q - p > im.height * 0.08 and (cut is None or q - p > cut[1] - cut[0]):
+            cut = (p, q)
+    pieces = [im.crop((0, 0, im.width, cut[0] + 3)), im.crop((0, cut[1] - 3, im.width, im.height))] if cut else [im]
+    out = []
+    for pc in pieces:
+        bio = io.BytesIO(); pc.save(bio, "PNG"); bio.seek(0); out.append((bio, pc.height))
+    return out, im.width
+
 def make_bill_pdf(d, b):
     """Tax Invoice - halke neele patte (colourful), A4."""
     from reportlab.lib.utils import simpleSplit, ImageReader
@@ -1480,16 +1497,36 @@ def make_bill_pdf(d, b):
         # ---------- neeche se upar: footer, sign, declaration, remarks/bank, tax, words, total ----------
         FOOT = 830.0
         BAND(FOOT - 12, FOOT); T(W / 2, FOOT - 3.5, "This is a Computer Generated Invoice", 8, B, "c", col=NAVY)
-        s_top = FOOT - 12 - 60
+        has_stamp = os.path.exists(STAMP)
+        s_top = FOOT - 12 - (74 if has_stamp else 60)
         L(X0, s_top, X1, s_top); L(W / 2, s_top, W / 2, FOOT - 12)
         T(X0 + 6, s_top + 11, "Customer's Seal and Signature", 7.5, B, col=NAVY)
-        T(X1 - 6, s_top + 11, f"for {COMPANY.upper()}", 7.5, B, "r", maxw=W / 2 - 20, col=ORANGE)
-        if b.get("sign", True) and os.path.exists(SIGN):
+        if has_stamp:
+            # rubber stamp: upar company ka naam, neeche Proprietor - beech mein jagah banakar sign Proprietor ke upar
+            SW_ = 186.0
             try:
-                c.drawImage(ImageReader(SIGN), X1 - 160, Y(s_top + 49), 140, 34, preserveAspectRatio=True, anchor="c", mask="auto")
+                parts, pw = stamp_parts()
+                k_ = SW_ / pw
+                sx = X1 - SW_ - 8
+                (top, th), (bot, bh_) = parts[0], parts[-1]
+                c.drawImage(ImageReader(top), sx, Y(s_top + 5 + th * k_), SW_, th * k_, mask="auto")
+                c.drawImage(ImageReader(bot), sx, Y(FOOT - 15), SW_, bh_ * k_, mask="auto")
+                g_top, g_bot = s_top + 5 + th * k_, FOOT - 15 - bh_ * k_   # sign ki jagah
             except Exception:
-                pass
-        T(X1 - 6, FOOT - 16, "Authorised Signatory", 7.5, B, "r", col=NAVY)
+                g_top, g_bot = s_top + 20, FOOT - 30
+            if b.get("sign", True) and os.path.exists(SIGN):
+                try:
+                    c.drawImage(ImageReader(SIGN), X1 - 8 - 120, Y(g_bot - 1), 110, g_bot - g_top - 2, preserveAspectRatio=True, anchor="c", mask="auto")
+                except Exception:
+                    pass
+        else:
+            T(X1 - 6, s_top + 11, f"for {COMPANY.upper()}", 7.5, B, "r", maxw=W / 2 - 20, col=ORANGE)
+            if b.get("sign", True) and os.path.exists(SIGN):
+                try:
+                    c.drawImage(ImageReader(SIGN), X1 - 160, Y(s_top + 49), 140, 34, preserveAspectRatio=True, anchor="c", mask="auto")
+                except Exception:
+                    pass
+            T(X1 - 6, FOOT - 16, "Authorised Signatory", 7.5, B, "r", col=NAVY)
         d_top = s_top - 24
         T(X0 + 6, d_top + 9, "Declaration", 7.5, B, col=NAVY)
         T(X0 + 6, d_top + 19, "We declare that this invoice shows the actual price of the services described and that all particulars are true and correct.", 7, B, maxw=X1 - X0 - 12)
@@ -2853,6 +2890,7 @@ if page == "Company Details":
     with st.form("company"):
         vals = {k: st.text_input(lab, value=cfg(k, dflt), key="cfg_" + k) for k, lab, dflt in FIELDS}
         logo = st.file_uploader("Logo (png/jpg) - LR ke upar-baayen kone mein lagega", type=["png", "jpg", "jpeg"])
+        stamp_up = st.file_uploader("Rubber stamp (png/jpg) - bill par sign ke saath lagega", type=["png", "jpg", "jpeg"])
         sign_up = st.file_uploader("Digital signature (png/jpg) - LR ke neeche Signature of Booking Official par lagega", type=["png", "jpg", "jpeg"])
         if st.form_submit_button("💾 Save Company Details", use_container_width=True):
             with db() as c:
@@ -2861,6 +2899,8 @@ if page == "Company Details":
             try:
                 if logo is not None:
                     open(LOGO, "wb").write(prep_png(logo.getvalue(), max_w=420))
+                if stamp_up is not None:
+                    open(STAMP, "wb").write(prep_png(stamp_up.getvalue(), ink=(88, 60, 185), max_w=900))
                 if sign_up is not None:
                     open(SIGN, "wb").write(prep_png(sign_up.getvalue(), ink=(20, 50, 200), max_w=700))
             except Exception as e:
@@ -2871,3 +2911,5 @@ if page == "Company Details":
         cc1.image(LOGO, width=90, caption="Current logo")
     if os.path.exists(SIGN):
         cc2.image(SIGN, width=140, caption="Current signature")
+    if os.path.exists(STAMP):
+        st.image(STAMP, width=200, caption="Current rubber stamp")
