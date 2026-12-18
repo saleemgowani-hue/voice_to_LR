@@ -1307,12 +1307,12 @@ def _rupee(c, x, y, sz):
 
 BANK_FIELDS = [("BANK_HOLDER", "A/c Holder (bank khate ka naam)", "JAI BAJRANG CARGO CARRIERS"),
                ("BANK_NAME", "Bank ka naam (bill par chhapega, khaali = nahi)", "IndusInd Bank"),
-               ("BANK_AC", "Bank A/c No.", ""),
-               ("BANK_IFSC", "IFS Code", ""),
-               ("BANK_BRANCH", "Bank Branch ka address", "BIRGAON Branch, Ground Floor, D.M. Tower, Birgaon, Beside RTO of Banjari Mata Mandir, RAIPUR Chhattisgarh- 493221")]
+               ("BANK_AC", "Bank A/c No.", "201011260946"),
+               ("BANK_BRANCH", "Bank Branch ka address", "BIRGAON Branch, Ground Floor, D.M. Tower, Birgaon, Beside RTO of Banjari Mata Mandir, RAIPUR Chhattisgarh- 493221"),
+               ("BANK_IFSC", "IFS Code", "INDB0001740")]
 
 def bank_details():
-    return [(lab, cfg(k, dflt).strip()) for (k, _l, dflt), lab in zip(BANK_FIELDS, ("A/c Holder", "Bank Name", "A/c No.", "IFS Code", "Branch"))
+    return [(lab, cfg(k, dflt).strip()) for (k, _l, dflt), lab in zip(BANK_FIELDS, ("A/c Holder", "Bank Name", "A/c No.", "Branch", "IFS Code"))
             if cfg(k, dflt).strip()]
 
 def logo_orange():
@@ -1469,7 +1469,7 @@ def make_bill_pdf(d, b):
                         T(XB + 6, yb, ln, 7.2, B); yb += 9
                 else:
                     KV(XB + 6, yb, k, v.upper() if k != "Bank Name" else v, bw, 7.2); yb += 9.5
-            bh = yb - y3 - 4
+            bh = yb - y3
             L(XB, y3, XB, y3 + max(QS + 8, bh)); L(XQ - 6, y3, XQ - 6, y3 + max(QS + 8, bh))
         try:
             _draw_qr(c, bill_qr_payload(d, b), X1 - QS - 8, y3 + 4, QS, H)
