@@ -1246,7 +1246,7 @@ def _rupee(c, x, y, sz):
     return w + sz * 0.25
 
 def make_bill_pdf(d, b):
-    """Tax Invoice - halke neele patte (Tally/ERP jaisa colourful), A4."""
+    """Tax Invoice - halke neele patte (colourful), A4."""
     from reportlab.lib.utils import simpleSplit, ImageReader
     from reportlab.pdfbase.pdfmetrics import stringWidth
     W, H = 595.0, 842.0
