@@ -385,7 +385,7 @@ def get_items(ss):
     out = []
     for i in range(int(ss.get("n_items", 1))):
         it = {"packages": str(ss.get(f"f_ipk_{i}", "")).strip(), "packing": str(ss.get(f"f_ipack_{i}", "")).strip(),
-              "descr": str(ss.get(f"f_idesc_{i}", "")).strip()}
+              "descr": re.sub(r"\s*\n\s*", " ", str(ss.get(f"f_idesc_{i}", ""))).strip()}
         if any(it.values()):
             out.append(it)
     return out
@@ -1766,12 +1766,11 @@ def bill_page():
 
     st.markdown(f"**Bill ki lines** ({len(lrs)} LR)")
     for i, k in enumerate(lrs):
-        l0, l1, l2, l3 = st.columns([1.1, 4, 1.4, 1.5])
-        vis = "visible" if i == 0 else "collapsed"
-        l0.text_input("LR No.", value=k, disabled=True, key=f"bl_show_{k}", label_visibility=vis)
-        l1.text_input("Description", key=f"bl_d_{k}", label_visibility=vis)
-        l2.text_input("Quantity", key=f"bl_q_{k}", label_visibility=vis)
-        l3.text_input("Amount Rs.", key=f"bl_a_{k}", label_visibility=vis)
+        l0, l2, l3 = st.columns([1.2, 1.4, 1.5])
+        l0.text_input("LR No.", value=k, disabled=True, key=f"bl_show_{k}")
+        l2.text_input("Quantity", key=f"bl_q_{k}")
+        l3.text_input("Amount Rs.", key=f"bl_a_{k}")
+        st.text_area(f"Description (LR {k})", key=f"bl_d_{k}", height=72)
     st.text_input("HSN/SAC", key="b_hsn")
     st.radio("GST", list(TAX_OPTS), key="b_tax", format_func=lambda k: TAX_OPTS[k], horizontal=True,
              help="GST: bill par RCM 5% ki tax table chhapegi (total mein nahi judta). Non GST: tax ka kuch nahi chhapega.")
@@ -1788,7 +1787,7 @@ def bill_page():
     b = {k: ss["b_" + k] for k in ("inv_no", "bill_to", "buyer", "buyer_addr", "buyer_gstin", "buyer_state", "ship_same",
                                     "shipto", "ship_addr", "ship_gstin", "ship_state", "dn", "disp_doc", "through", "dest",
                                     "vehicle", "ref", "order", "other", "lading", "hsn", "tax", "sign")}
-    b["lines"] = [{"lr_no": k, "descr": str(ss.get(f"bl_d_{k}", "")).strip(), "qty": str(ss.get(f"bl_q_{k}", "")).strip(),
+    b["lines"] = [{"lr_no": k, "descr": re.sub(r"\s*\n\s*", " ", str(ss.get(f"bl_d_{k}", ""))).strip(), "qty": str(ss.get(f"bl_q_{k}", "")).strip(),
                    "amount": str(ss.get(f"bl_a_{k}", "")).strip()} for k in lrs]
     b["lrs"] = lrs
     b["descr"] = b["lines"][0]["descr"]
@@ -2564,11 +2563,13 @@ if page == "Naya LR":
     st.markdown("**Items** (Packages · Method of Packing · Description · Weight sirf pehli line mein)")
     _wtext, _wunit = parse_wt(st.session_state["f_weight"])
     for i in range(int(st.session_state["n_items"])):
-        a, b, c, w1, w2 = st.columns([1, 1.6, 3, 1.5, 1.1])
-        hide = "visible" if i == 0 else "collapsed"
-        a.text_input("Packages", key=f"f_ipk_{i}", label_visibility=hide, placeholder="Pkgs")
-        b.text_input("Method of Packing", key=f"f_ipack_{i}", label_visibility=hide, placeholder="Packing")
-        c.text_input("Description (said to contain)", key=f"f_idesc_{i}", label_visibility=hide, placeholder="Description")
+        if i:
+            st.markdown(f"<div style='margin-top:4px;font-size:0.85em;opacity:.7'>Item {i + 1}</div>", unsafe_allow_html=True)
+        a, b, w1, w2 = st.columns([1, 1.6, 1.5, 1.1])
+        a.text_input("Packages", key=f"f_ipk_{i}", placeholder="Pkgs")
+        b.text_input("Method of Packing", key=f"f_ipack_{i}", placeholder="Packing")
+        # Description: poori chaudai, 2 line ooncha - lamba description poora dikhe
+        st.text_area("Description (said to contain)", key=f"f_idesc_{i}", height=72, placeholder="Description (lamba ho to bhi yahan poora likhein)")
         if i == 0:   # Actual / Charged weight sirf pehle item ke saath; 2nd, 3rd item mein khaali
             w1.text_input("Weight Actual", key="f_weight", placeholder="2 MT / 500 KG / Fixed",
                           help="Unit saath mein likhein: 2 MT, 500 KG ya Fixed. Sirf number likha to KG maana jaayega.")
